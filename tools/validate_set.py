@@ -1,0 +1,233 @@
+"""Validate a Study Helper set.json.
+
+Usage:  python tools/validate_set.py sets/<set-id>/set.json
+Exit code 0 = valid (warnings may still be printed), 1 = errors.
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+ID = re.compile(r"^[a-z0-9][a-z0-9_\-]*$")
+TYPES = {"mcq", "multi", "tf", "short", "order"}
+
+
+def validate(path):
+    errors, warns = [], []
+    p = Path(path)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        return [f"cannot parse JSON: {e}"], []
+
+    def err(m): errors.append(m)
+    def warn(m): warns.append(m)
+
+    for k in ("title", "chapters", "concepts", "questions"):
+        if k not in data:
+            err(f"missing top-level key '{k}'")
+    if errors:
+        return errors, warns
+
+    if data.get("type") not in (None, "university", "self-study"):
+        err("type must be 'university' or 'self-study'")
+    if data.get("type") is None:
+        warn("no 'type' (university / self-study); the app will guess")
+    langs = data.get("languages") or {}
+    if not (langs.get("material") or langs.get("questions")) or not langs.get("explanations"):
+        warn("languages should have 'material' and 'explanations' (e.g. sr/en or en/en)")
+
+    chapters = {}
+    for i, ch in enumerate(data["chapters"]):
+        cid = ch.get("id")
+        if not cid or not ID.match(cid):
+            err(f"chapter[{i}] bad id {cid!r}")
+        if cid in chapters:
+            err(f"duplicate chapter id {cid}")
+        if not ch.get("title"):
+            err(f"chapter {cid} has no title")
+        chapters[cid] = ch
+        for k in ("section", "section_en"):
+            if k in ch and (not isinstance(ch[k], str) or not ch[k].strip()):
+                err(f"chapter {cid}: '{k}' must be a non-empty string")
+
+    # optional sections: if used, every chapter should have one, and each section's chapters should be contiguous
+    secs = [ch.get("section") for ch in data["chapters"]]
+    if any(secs):
+        if not all(secs):
+            warn("some chapters have a 'section' and some don't; the others are grouped under 'Other'")
+        seen, prev = set(), object()
+        for s in secs:
+            if s != prev and s in seen:
+                warn(f"section {s!r} is split (its chapters aren't next to each other); the app groups them under the first occurrence")
+            seen.add(s); prev = s
+
+    concepts = {}
+    for i, c in enumerate(data["concepts"]):
+        cid = c.get("id")
+        where = f"concept {cid or i}"
+        if not cid or not ID.match(cid):
+            err(f"{where}: bad id")
+        if cid in concepts:
+            err(f"duplicate concept id {cid}")
+        concepts[cid] = c
+        for k in ("chapter", "term", "definition"):
+            if not c.get(k):
+                err(f"{where}: missing '{k}'")
+        if c.get("chapter") not in chapters:
+            err(f"{where}: unknown chapter {c.get('chapter')!r}")
+        if not c.get("explanation"):
+            warn(f"{where}: no explanation")
+        if not c.get("key_points"):
+            warn(f"{where}: no key_points (duel + flashcards use them)")
+        if not c.get("src"):
+            warn(f"{where}: no src (source reference)")
+        for f in c.get("figures", []) or []:
+            img = p.parent / f.get("src", "")
+            if not f.get("src") or not img.is_file():
+                err(f"{where}: figure file not found: {f.get('src')!r}")
+        for k in ("key_points", "steps", "depends_on", "aliases"):
+            if k in c and not isinstance(c[k], list):
+                err(f"{where}: '{k}' must be a list")
+
+    for cid, c in concepts.items():
+        for d in c.get("depends_on", []) or []:
+            if d not in concepts:
+                err(f"concept {cid}: depends_on unknown {d!r}")
+        for v in c.get("confused_with", []) or []:
+            if v.get("id") not in concepts:
+                err(f"concept {cid}: confused_with unknown {v.get('id')!r}")
+            if not v.get("difference"):
+                err(f"concept {cid}: confused_with {v.get('id')} needs a 'difference'")
+
+    # dependency order: a concept should come after what it depends on (warn only)
+    order = {c.get("id"): i for i, c in enumerate(data["concepts"])}
+    for cid, c in concepts.items():
+        for d in c.get("depends_on", []) or []:
+            if d in order and order[d] > order[cid]:
+                warn(f"concept {cid} appears before its dependency {d}")
+
+    # cycles
+    state = {}
+    def visit(n, stack):
+        if state.get(n) == 1:
+            err(f"dependency cycle: {' -> '.join(stack + [n])}")
+            return
+        if state.get(n) == 2:
+            return
+        state[n] = 1
+        for d in concepts.get(n, {}).get("depends_on", []) or []:
+            if d in concepts:
+                visit(d, stack + [n])
+        state[n] = 2
+    for n in concepts:
+        visit(n, [])
+
+    qids = set()
+    per_concept = {k: 0 for k in concepts}
+    for i, q in enumerate(data["questions"]):
+        qid = q.get("id")
+        where = f"question {qid or i}"
+        if not qid or not ID.match(qid):
+            err(f"{where}: bad id")
+        if qid in qids:
+            err(f"duplicate question id {qid}")
+        qids.add(qid)
+        if q.get("concept") not in concepts:
+            err(f"{where}: unknown concept {q.get('concept')!r}")
+        else:
+            per_concept[q["concept"]] += 1
+        t = q.get("type")
+        if t not in TYPES:
+            err(f"{where}: type must be one of {sorted(TYPES)}")
+            continue
+        if not q.get("q"):
+            err(f"{where}: missing prompt 'q'")
+        if not q.get("explanation"):
+            warn(f"{where}: no explanation")
+        opts, ans = q.get("options"), q.get("answer")
+        if t in ("mcq", "multi", "order"):
+            if not isinstance(opts, list) or len(opts) < 2:
+                err(f"{where}: needs >= 2 options")
+                continue
+            if len(set(map(str, opts))) != len(opts):
+                err(f"{where}: duplicate options")
+        if t == "mcq" and not (isinstance(ans, int) and 0 <= ans < len(opts)):
+            err(f"{where}: mcq answer must be an index into options")
+        if t == "multi" and not (isinstance(ans, list) and ans and all(isinstance(a, int) and 0 <= a < len(opts) for a in ans)):
+            err(f"{where}: multi answer must be a non-empty list of option indexes")
+        if t == "tf" and not isinstance(ans, bool):
+            err(f"{where}: tf answer must be true/false")
+        if t == "short" and not (isinstance(ans, list) and ans and all(isinstance(a, str) and a.strip() for a in ans)):
+            err(f"{where}: short answer must be a list of accepted strings")
+        if t == "order" and ans is not None:
+            warn(f"{where}: order questions list options in the correct order; 'answer' is ignored")
+
+    # English-mode fields must line up with the originals
+    for q in data["questions"]:
+        where = f"question {q.get('id')}"
+        if "options_en" in q:
+            if not isinstance(q["options_en"], list) or len(q["options_en"]) != len(q.get("options") or []):
+                err(f"{where}: options_en must have the same length/order as options")
+        if "answer_en" in q and not (isinstance(q["answer_en"], list) and all(isinstance(a, str) for a in q["answer_en"])):
+            err(f"{where}: answer_en must be a list of strings")
+    for c in data["concepts"]:
+        for f in ("steps", "key_points"):
+            if f + "_en" in c and not isinstance(c[f + "_en"], list):
+                err(f"concept {c.get('id')}: {f}_en must be a list")
+
+    # LaTeX checks: unbalanced $ and backslashes eaten by JSON ("\frac" written as "\f"+"rac" etc.)
+    bad_ctrl = re.compile("[\x08\x0c\t\r]")
+    eaten = re.compile(r"\n(?:abla|eq|u\b|ot|e\b|i\b|orm|ewline|exists|subseteq|leq|geq)")
+    def walk(o, path):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                walk(v, f"{path}.{k}")
+        elif isinstance(o, list):
+            for i, v in enumerate(o):
+                walk(v, f"{path}[{i}]")
+        elif isinstance(o, str):
+            if bad_ctrl.search(o):
+                err(f"{path}: contains a tab/backspace/formfeed/CR character — a LaTeX backslash was probably not doubled in JSON (write \\\\frac, \\\\beta, \\\\theta, \\\\rho)")
+            body = re.sub(r"\\\$", "", re.sub(r"```[\s\S]*?```", "", o))
+            disp = body.count("$$")
+            if disp % 2:
+                err(f"{path}: unbalanced $$ (display math)")
+            inline = re.sub(r"\$\$[\s\S]*?\$\$", "", body)
+            if inline.count("$") % 2:
+                err(f"{path}: unbalanced $ (inline math); write \\$ for a literal dollar")
+            for m in re.finditer(r"\$([^$]*)\$", inline):
+                if "\n" in m.group(1) or eaten.search(m.group(0)):
+                    err(f"{path}: inline math contains a newline — probably \\n... (e.g. \\nabla) with a single backslash in JSON")
+    walk(data, "set")
+
+    for cid, n in per_concept.items():
+        if n == 0:
+            warn(f"concept {cid}: no questions")
+
+    return errors, warns
+
+
+def main():
+    if len(sys.argv) != 2:
+        print(__doc__)
+        sys.exit(2)
+    errors, warns = validate(sys.argv[1])
+    for w in warns:
+        print("warn :", w)
+    for e in errors:
+        print("ERROR:", e)
+    try:
+        data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        from collections import Counter
+        types = Counter(q.get("type") for q in data.get("questions", []))
+        print(f"\n{len(data.get('chapters', []))} chapters, {len(data.get('concepts', []))} concepts, "
+              f"{len(data.get('questions', []))} questions {dict(types)}, {len(data.get('glossary', []))} glossary entries")
+    except Exception:
+        pass
+    print("OK" if not errors else f"{len(errors)} error(s)")
+    sys.exit(1 if errors else 0)
+
+
+if __name__ == "__main__":
+    main()

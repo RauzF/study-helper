@@ -1,0 +1,849 @@
+/* Study Helper front end. Plain JS, no build step.
+   Routes: #/  (set list)   #/<setId>/<view>[/<conceptId>]
+   Views: learn, map, quiz, cards, duel, glossary */
+"use strict";
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const main = $("#main");
+const S = { sets: [], set: null, setId: null, prog: null, overall: null, byId: {}, qByConcept: {}, saveTimer: null };
+
+/* ---------- helpers ---------- */
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+// markdown-lite: **bold**, *italic*, `code`, ``` blocks, "- " / "1. " lists, blank-line paragraphs, [[concept-id]] links
+function md(src) {
+  if (!src) return "";
+  const blocks = [];
+  let s = String(src).replace(/```([\s\S]*?)```/g, (_, code) => { blocks.push(code.replace(/^\n/, "")); return `\u0000${blocks.length - 1}\u0000`; });
+  // math: $$display$$ and $inline$ (\$ = literal dollar); rendered with KaTeX after the markdown pass
+  const maths = [];
+  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => { maths.push([t, true]); return `\u0001${maths.length - 1}\u0001`; })
+       .replace(/(^|[^\\])\$([^\n$]+?)\$/g, (_, pre, t) => { maths.push([t, false]); return `${pre}\u0001${maths.length - 1}\u0001`; })
+       .replace(/\\\$/g, "$");
+  s = esc(s);
+  const inline = t => t
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+    .replace(/\[\[([A-Za-z0-9_\-]+)(?:\|([^\]]+))?\]\]/g, (_, id, label) => {
+      const c = S.byId[id];
+      return `<a href="#/${S.setId}/learn/${id}">${label || (c ? esc(plain(T(c))) : id)}</a>`;
+    });
+  const out = [];
+  for (const para of s.split(/\n\s*\n/)) {
+    const lines = para.split("\n").filter(l => l.trim() !== "");
+    let list = null, text = [];
+    const flushText = () => { if (text.length) { out.push(`<p>${inline(text.join("<br>"))}</p>`); text = []; } };
+    const flushList = () => { if (list) { out.push(`<${list.tag}>${list.items.join("")}</${list.tag}>`); list = null; } };
+    for (const l of lines) {
+      const blk = l.trim().match(/^\u0000(\d+)\u0000$/);
+      const ul = l.match(/^(\s*)[-•]\s+(.*)$/), ol = l.match(/^(\s*)\d+[.)]\s+(.*)$/);
+      if (blk) { flushText(); flushList(); out.push(`<pre><code>${esc(blocks[+blk[1]])}</code></pre>`); continue; }
+      const m = ul || ol;
+      if (m) {
+        flushText();
+        const tag = ul ? "ul" : "ol", sub = m[1].length >= 2;
+        if (!list || (list.tag !== tag && !sub)) { flushList(); list = { tag, items: [] }; }
+        list.items.push(`<li${sub ? ' class="sub"' : ""}>${inline(m[2])}</li>`);
+      } else { flushList(); text.push(l); }
+    }
+    flushText(); flushList();
+  }
+  return out.join("").replace(/\u0000(\d+)\u0000/g, (_, i) => `<pre><code>${esc(blocks[+i])}</code></pre>`)
+    .replace(/\u0001(\d+)\u0001/g, (_, i) => tex(...maths[+i]));
+}
+function tex(t, display) {
+  if (window.katex) {
+    try { return katex.renderToString(t, { displayMode: display, throwOnError: false, output: "html", strict: false }); } catch (e) {}
+  }
+  return `<code>${esc(t)}</code>`;
+}
+// inline markdown (no wrapping <p>)
+function mdi(s) { return md(s).replace(/^<p>|<\/p>$/g, ""); }
+// plain text for places that can't hold HTML (SVG labels, tooltips)
+function plain(s) { return String(s ?? "").replace(/\$+/g, "").replace(/\\(?:mathbf|mathrm|text|operatorname)\{([^}]*)\}/g, "$1").replace(/\\/g, ""); }
+
+/* ---------- set kind & languages ---------- */
+// languages: material = terms/definitions/questions (source or exam language); explanations = explanation text.
+// Legacy sets used "questions" instead of "material".
+function setLangs(d = S.set) { const l = d?.languages || {}; return { mat: l.material || l.questions || "sr", exp: l.explanations || "en" }; }
+// type: "university" (exam prep) or "self-study"; legacy sets without it are inferred
+function setType(d = S.set) {
+  if (d?.type) return d.type;
+  return setLangs(d).mat === "en" && !d?.exam?.date ? "self-study" : "university";
+}
+const UNI = () => setType() === "university";
+const LBL = () => UNI()
+  ? { key: "Remember for the test", trap: "Exam trap", note: "Source is unclear here" }
+  : { key: "Key points", trap: "Common mistake", note: "Note" };
+// the language switch exists only when material and explanations differ (translations live in *_en fields)
+function hasSwitch() { const { mat, exp } = setLangs(); return !!S.set && mat !== exp && exp === "en"; }
+/* language mode: "both" (material + English line), "sr" (material only), "en" (English) */
+function L() {
+  if (!hasSwitch()) return setLangs().mat === "en" ? "en" : "sr";
+  const st = settings();
+  return st.lang || (st.showEn === false ? "sr" : "both");
+}
+const EN = () => L() === "en";
+function trf(o, f) { return EN() && o[f + "_en"] != null && o[f + "_en"] !== "" ? o[f + "_en"] : o[f]; }
+function T(c) { return EN() ? (c.term_en || c.term) : c.term; }          // concept name in current language
+function chT(ch) { return EN() ? (ch?.title_en || ch?.title || "") : (ch?.title || ""); }
+// optional chapter sections ("Backend", "Tests", …): chapters with the same `section` are grouped, in first-appearance order
+function secT(ch) { return EN() ? (ch?.section_en || ch?.section || "") : (ch?.section || ""); }
+function sectionsOf(set) {
+  if (!set.chapters.some(ch => ch.section)) return [];
+  const out = [];
+  for (const ch of set.chapters) {
+    const key = ch.section || "";
+    let s = out.find(x => x.key === key);
+    if (!s) out.push(s = { key, title: secT(ch) || "Other", chapters: [] });
+    s.chapters.push(ch);
+  }
+  return out;
+}
+const TF_WORDS = { sr: ["Tačno", "Netačno"], hr: ["Točno", "Netočno"], bs: ["Tačno", "Netačno"], en: ["True", "False"] };
+function TF(v) {
+  const en = v ? "True" : "False", m = (TF_WORDS[setLangs().mat] || TF_WORDS.en)[v ? 0 : 1];
+  return L() === "en" ? en : L() === "sr" || m === en ? m : `${m} / ${en}`;
+}
+// localized view of a concept
+function cv(c) {
+  if (!EN()) return c;
+  const o = { ...c, term: T(c), term_en: null };
+  for (const f of ["definition", "explanation", "formula", "steps", "key_points", "example", "pitfall", "ambiguity"]) o[f] = trf(c, f);
+  o.figures = (c.figures || []).map(f => ({ ...f, caption: trf(f, "caption") }));
+  o.confused_with = (c.confused_with || []).map(v => ({ ...v, difference: trf(v, "difference") }));
+  return o;
+}
+// localized view of a question (accepted short answers always include both languages)
+function qv(q) {
+  const o = { ...q };
+  if (q.type === "short") o.answer = [...(q.answer || []), ...(q.answer_en || [])];
+  if (EN()) {
+    o.q = q.q_en || q.q; o.q_en = null;
+    if (q.options_en) o.options = q.options_en;
+    o.explanation = trf(q, "explanation");
+  } else if (L() === "sr") o.q_en = null;
+  return o;
+}
+function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, 1800); }
+function norm(s) {
+  return String(s).toLowerCase()
+    .replace(/đ/g, "dj").normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9+#]+/g, " ").trim().replace(/\s+/g, " ");
+}
+function lev(a, b) {
+  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let prev = Array.from({ length: n + 1 }, (_, i) => i);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+// short answer check: exact / contained as whole words / small typo
+function checkShort(input, accepted) {
+  const x = norm(input); if (!x) return false;
+  return accepted.some(a => {
+    const y = norm(a); if (!y) return false;
+    if (x === y) return true;
+    if ((" " + x + " ").includes(" " + y + " ")) return true;
+    const tol = y.length <= 4 ? 0 : y.length <= 8 ? 1 : 2;
+    return lev(x, y) <= tol;
+  });
+}
+
+/* ---------- progress ---------- */
+function P() { return S.prog; }
+function saveProgress() {
+  clearTimeout(S.saveTimer);
+  S.saveTimer = setTimeout(() => {
+    fetch(`/api/progress/${S.setId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(S.prog) })
+      .catch(() => toast("Could not save progress (is app.py still running?)"));
+  }, 300);
+}
+// streaks: per set (progress/<set>.json) and overall across all sets (progress/@overall.json via /api/streak)
+function yesterday() { const y = new Date(); y.setDate(y.getDate() - 1); return `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, "0")}-${String(y.getDate()).padStart(2, "0")}`; }
+function bump(st) { const t = today(); if (st.last === t) return false; st.count = st.last === yesterday() ? st.count + 1 : 1; st.last = t; return true; }
+function alive(st) { return !!st && !!st.count && (st.last === today() || st.last === yesterday()); }
+function touchStreak() {
+  bump(P().streak || (P().streak = { count: 0, last: null }));
+  const o = S.overall || (S.overall = { count: 0, last: null });
+  if (bump(o)) fetch("/api/streak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) }).catch(() => {});
+  renderStreak();
+}
+async function loadOverall() {
+  try { S.overall = await (await fetch("/api/streak")).json(); } catch (e) { S.overall = null; }
+  renderStreak();
+}
+function renderStreak() {
+  const days = n => `${n} day${n > 1 ? "s" : ""}`;
+  const o = S.overall, el = $("#streak");
+  if (alive(o)) { el.hidden = false; el.textContent = `🔥 ${days(o.count)}`; } else el.hidden = true;
+  const st = S.setId ? S.prog?.streak : null, se = $("#setStreak");
+  if (st && st.count) { se.hidden = false; se.textContent = `🔥 ${st.count}`; se.title = `This set: ${days(st.count)} in a row`; } else se.hidden = true;
+}
+// Leitner boxes 0..5: 0 = new. Intervals (minutes) until the card is due again.
+const INTERVALS = [0, 5, 30, 60 * 12, 60 * 24 * 2, 60 * 24 * 5];
+function card(key) { const c = P().cards || (P().cards = {}); return c[key] || (c[key] = { box: 0, due: 0, right: 0, wrong: 0 }); }
+function grade(key, result) { // result: "right" | "wrong" | "hard"
+  const c = card(key);
+  if (result === "right") { c.box = Math.min(5, c.box + 1); c.right++; }
+  else if (result === "wrong") { c.box = 1; c.wrong++; }
+  else { c.box = Math.max(1, c.box); }
+  c.due = Date.now() + INTERVALS[c.box] * 60000;
+  c.last = Date.now();
+  touchStreak(); saveProgress();
+}
+function isRead(id) { return !!P().concepts?.[id]?.read; }
+function setRead(id, v) { (P().concepts || (P().concepts = {}))[id] = { read: v }; touchStreak(); saveProgress(); }
+function logRun(mode, score, total) { (P().history || (P().history = [])).push({ t: Date.now(), mode, score, total }); saveProgress(); }
+function settings() { return P()?.settings || {}; }
+
+/* ---------- loading & routing ---------- */
+async function loadSets() { S.sets = await (await fetch("/api/sets")).json(); }
+async function openSet(id) {
+  if (S.setId === id && S.set) return true;
+  const r = await fetch(`/api/sets/${id}`);
+  const data = await r.json();
+  if (!r.ok) { main.innerHTML = `<div class="panel"><h2>Could not load set “${esc(id)}”</h2><p>${esc(data.error)}</p></div>`; return false; }
+  S.set = data; S.setId = id;
+  S.prog = await (await fetch(`/api/progress/${id}`)).json();
+  S.byId = {}; S.qByConcept = {};
+  data.concepts.forEach((c, i) => { c._i = i; S.byId[c.id] = c; });
+  data.questions.forEach(q => (S.qByConcept[q.concept] || (S.qByConcept[q.concept] = [])).push(q));
+  S.chapters = Object.fromEntries(data.chapters.map(c => [c.id, c]));
+  syncLang();
+  renderStreak();
+  return true;
+}
+async function route() {
+  const [setId, view = "learn", arg] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  $("#scroller").scrollTop = 0;
+  document.onkeydown = null;
+  if (!setId) {
+    S.set = null; S.setId = null; $("#tabs").hidden = true; $("#lang").hidden = true; $("#setTitle").textContent = ""; renderStreak();
+    await loadSets(); return viewHome();
+  }
+  if (!(await openSet(setId))) return;
+  $("#tabs").hidden = false;
+  $("#setTitle").textContent = EN() ? (S.set.title_en || S.set.title) : S.set.title;
+  syncLang();
+  $$("#tabs a").forEach(a => { a.href = `#/${setId}/${a.dataset.v}`; a.classList.toggle("on", a.dataset.v === view); });
+  ({ learn: viewLearn, map: viewMap, quiz: viewQuiz, cards: viewCards, duel: viewDuel, glossary: viewGlossary }[view] || viewLearn)(arg);
+}
+window.addEventListener("hashchange", route);
+function syncLang() {
+  const sel = $("#lang");
+  const fixed = !hasSwitch();
+  sel.hidden = fixed;
+  if (!fixed) {
+    const M = setLangs().mat.toUpperCase();
+    sel.options[0].textContent = `${M} + EN`; sel.options[1].textContent = `${M} only`; sel.options[2].textContent = "English";
+    sel.value = L();
+  }
+}
+$("#lang").addEventListener("change", e => {
+  if (!S.prog) return;
+  const st = S.prog.settings || (S.prog.settings = {});
+  st.lang = e.target.value; delete st.showEn; saveProgress();
+  route();
+});
+$("#theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  try { localStorage.setItem("theme", dark ? "dark" : "light"); } catch (e) {}
+});
+try {
+  const t = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  document.documentElement.dataset.theme = t;
+} catch (e) {}
+
+/* ---------- home ---------- */
+function daysUntil(date) {
+  if (!date) return null;
+  const d = new Date(date + "T00:00:00"), n = new Date(today() + "T00:00:00");
+  return Math.round((d - n) / 86400000);
+}
+function viewHome() {
+  if (!S.sets.length) {
+    main.innerHTML = `<div class="panel"><h2>No study sets yet</h2><p>Put a set in <code>sets/&lt;set-id&gt;/set.json</code> and reload this page.</p></div>`;
+    return;
+  }
+  main.innerHTML = `<h1 style="margin-bottom:24px">Your study sets</h1><div class="grid">${S.sets.map(s => {
+    if (s.error) return `<div class="panel setcard"><h2>${esc(s.title)}</h2><p class="small" style="color:var(--bad)">Broken set: ${esc(s.error)}</p></div>`;
+    const c = s.counts, p = s.progress, uni = setType(s) === "university", du = uni ? daysUntil(s.exam?.date) : null;
+    const when = du == null ? "" : du < 0 ? "exam passed" : du === 0 ? "exam is TODAY" : du === 1 ? "exam tomorrow" : `exam in ${du} days`;
+    const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+    return `<a class="panel setcard" href="#/${s.id}/learn">
+      <div class="small muted sub" title="${esc(s.subject)}"><span class="tag ${uni ? "sr" : "en"}">${uni ? "university" : "self-study"}</span> ${esc(s.subject)}</div>
+      <h2 title="${esc(s.title)}">${esc(s.title)}</h2>
+      <p class="small muted desc" title="${esc(s.description)}">${esc(s.description)}</p>
+      <div class="foot">
+      ${when ? `<div class="countdown small">⏳ ${when}${s.exam?.name ? " · " + esc(s.exam.name) : ""}</div>` : ""}
+      <div class="stats">
+        <span>Read</span><div class="bar-track"><div class="bar-fill" style="width:${pct(p.read, c.concepts)}%"></div></div><span>${p.read}/${c.concepts}</span>
+        <span>Mastered</span><div class="bar-track"><div class="bar-fill ok" style="width:${pct(p.mastered, c.questions)}%"></div></div><span>${p.mastered}/${c.questions}</span>
+      </div>
+      <div class="small muted">${c.chapters} chapter${c.chapters === 1 ? "" : "s"} · ${c.concepts} concepts · ${c.questions} questions${p.streak ? ` · 🔥 ${p.streak}` : ""}</div>
+      </div>
+    </a>`;
+  }).join("")}</div>`;
+}
+
+/* ---------- learn ---------- */
+// "read / total" next to each section header in the Learn sidebar
+function updateSecCounts() {
+  $$(".side details.sec").forEach(d => {
+    const dots = $$("a.c .dot", d);
+    const el = $(".cnt", d);
+    if (el) el.textContent = `${dots.filter(x => x.classList.contains("read")).length}/${dots.length}`;
+  });
+}
+function viewLearn(conceptId) {
+  const set = S.set;
+  const cur = S.byId[conceptId] || set.concepts.find(c => !isRead(c.id)) || set.concepts[0];
+  const chBlock = ch => {
+    const cs = set.concepts.filter(c => c.chapter === ch.id);
+    return `<div class="ch" data-ch="${ch.id}">${esc(chT(ch))}</div>` + cs.map(c =>
+      `<a class="c${c.id === cur.id ? " on" : ""}" href="#/${S.setId}/learn/${c.id}" data-ch="${ch.id}" data-s="${esc(norm([c.term, c.term_en, ...(c.aliases || [])].filter(Boolean).join(" ")))}"><span class="dot${isRead(c.id) ? " read" : ""}"></span><span>${mdi(T(c))}</span></a>`).join("");
+  };
+  const secs = sectionsOf(set);
+  const closed = new Set(settings().closedSections || []);
+  const curCh = cur?.chapter;
+  const side = secs.length
+    ? secs.map((s, i) => `<details class="sec" data-sec="${i}"${closed.has(s.key) && !s.chapters.some(ch => ch.id === curCh) ? "" : " open"}>
+        <summary><span>${esc(s.title)}</span><span class="cnt small muted"></span></summary>${s.chapters.map(chBlock).join("")}</details>`).join("")
+    : set.chapters.map(chBlock).join("");
+  main.innerHTML = `<div class="learn">
+    <aside class="panel side"><input id="find" placeholder="Search concepts…">${side}</aside>
+    <article id="cview"></article></div>`;
+  updateSecCounts();
+  $$(".side details.sec").forEach(d => d.addEventListener("toggle", () => {
+    if ($("#find").value) return;                       // opened by search, not by the user
+    const st = P().settings || (P().settings = {});
+    const names = new Set(st.closedSections || []), key = secs[+d.dataset.sec].key;
+    d.open ? names.delete(key) : names.add(key);
+    st.closedSections = [...names]; saveProgress();
+  }));
+  $("#find").addEventListener("input", e => {
+    const q = norm(e.target.value);
+    $$(".side a.c").forEach(a => a.hidden = !!q && !a.dataset.s.includes(q));
+    $$(".side .ch").forEach(h => h.hidden = !!q && !$$(`.side a.c[data-ch="${h.dataset.ch}"]`).some(a => !a.hidden));
+    $$(".side details.sec").forEach(d => {
+      const any = $$("a.c", d).some(a => !a.hidden);
+      d.hidden = !!q && !any;
+      if (q && any) d.open = true;
+    });
+  });
+  renderConcept(cur);
+  $(".side a.c.on")?.scrollIntoView({ block: "center" });
+}
+function renderConcept(c0) {
+  const c = cv(c0);
+  const ch = S.chapters[c.chapter];
+  const list = S.set.concepts, prev = list[c._i - 1], next = list[c._i + 1];
+  const qs = S.qByConcept[c.id] || [];
+  const deps = (c.depends_on || []).map(id => S.byId[id]).filter(Boolean);
+  const usedBy = list.filter(x => (x.depends_on || []).includes(c.id));
+  const el = $("#cview");
+  el.innerHTML = `<div class="panel concept">
+    <div class="small muted">${esc(chT(ch))}${!EN() && ch?.title_en ? ` · <span class="en-term">${esc(ch.title_en)}</span>` : ""}</div>
+    <div class="terms"><h1>${mdi(c.term)}</h1>${c.term_en ? `<span class="en-term">${mdi(c.term_en)}</span>` : ""}</div>
+    <div class="def">${md(c.definition)}</div>
+    ${md(c.explanation)}
+    ${c.formula ? `<h3>Formula</h3>${/\$/.test(c.formula) ? `<div class="formula">${md(c.formula)}</div>` : `<pre>${esc(c.formula)}</pre>`}` : ""}
+    ${c.steps?.length ? `<h3>Steps</h3><ol>${c.steps.map(s => `<li>${md(s).replace(/^<p>|<\/p>$/g, "")}</li>`).join("")}</ol>` : ""}
+    ${(c.figures || []).map(f => `<figure><img src="/sets/${S.setId}/${esc(f.src)}" alt="${esc(f.caption || "")}" loading="lazy"><figcaption>${md(f.caption).replace(/^<p>|<\/p>$/g, "")}</figcaption></figure>`).join("")}
+    ${c.key_points?.length ? `<div class="box key"><h4>${LBL().key}</h4><ul>${c.key_points.map(k => `<li>${md(k).replace(/^<p>|<\/p>$/g, "")}</li>`).join("")}</ul></div>` : ""}
+    ${c.example ? `<div class="box ex"><h4>Example</h4>${md(c.example)}</div>` : ""}
+    ${(c.confused_with || []).map(v => S.byId[v.id] ? `<div class="box vs"><h4>Don't confuse with: <a href="#/${S.setId}/learn/${v.id}">${mdi(T(S.byId[v.id]))}</a></h4>${md(v.difference)}</div>` : "").join("")}
+    ${c.pitfall ? `<div class="box pit"><h4>${LBL().trap}</h4>${md(c.pitfall)}</div>` : ""}
+    ${c.ambiguity ? `<div class="box amb"><h4>${LBL().note}</h4>${md(c.ambiguity)}</div>` : ""}
+    ${deps.length ? `<h3>Builds on</h3><div class="links">${deps.map(d => `<a href="#/${S.setId}/learn/${d.id}">← ${mdi(T(d))}</a>`).join("")}</div>` : ""}
+    ${usedBy.length ? `<h3>Needed for</h3><div class="links">${usedBy.map(d => `<a href="#/${S.setId}/learn/${d.id}">${mdi(T(d))} →</a>`).join("")}</div>` : ""}
+    ${c.src ? `<p class="src" style="margin-top:14px">Source: ${esc(c.src)}</p>` : ""}
+  </div>
+  ${qs.length ? `<details class="inq"><summary>Test yourself on this concept (${qs.length})</summary><div class="qwrap" id="inq"></div></details>` : ""}
+    <div class="navrow below">
+      ${prev ? `<a class="btn" title="${esc(plain(T(prev)))}" href="#/${S.setId}/learn/${prev.id}">← ${mdi(T(prev))}</a>` : "<span></span>"}
+      <button class="btn${isRead(c.id) ? "" : " primary"}" id="mark">${isRead(c.id) ? "✓ Understood (undo)" : "Mark as understood"}</button>
+      ${next ? `<a class="btn" title="${esc(plain(T(next)))}" href="#/${S.setId}/learn/${next.id}">${mdi(T(next))} →</a>` : "<span></span>"}
+    </div>`;
+  $("#mark").onclick = () => {
+    const v = !isRead(c.id); setRead(c.id, v);
+    $$(".side a.c").find(a => a.getAttribute("href").endsWith("/" + c.id))?.querySelector(".dot").classList.toggle("read", v);
+    updateSecCounts();
+    if (v && next) location.hash = `#/${S.setId}/learn/${next.id}`; else renderConcept(c);
+  };
+  const inq = $("#inq");
+  if (inq) qs.forEach(q => inq.appendChild(questionEl(q, { onDone: ok => grade(q.id, ok ? "right" : "wrong") })));
+}
+
+/* ---------- question widget ---------- */
+const TYPE_LABEL = { mcq: "multiple choice", multi: "select all that apply", tf: "true / false", short: "short answer", order: "put in order" };
+// opts.onDone(correct) is called once when answered; opts.deferred = collect answer without feedback (exam sprint)
+function questionEl(q0, opts = {}) {
+  const q = qv(q0);
+  const el = document.createElement("div");
+  el.className = "q";
+  el.innerHTML = `<div class="meta"><span class="tag">${TYPE_LABEL[q.type] || q.type}</span>${q.difficulty ? `<span class="tag">${"★".repeat(q.difficulty)}</span>` : ""}${opts.number ? `<span class="tag">#${opts.number}</span>` : ""}</div>
+    <div class="prompt">${md(q.q).replace(/^<p>|<\/p>$/g, "")}</div>
+    ${q.q_en ? `<div class="prompt-en">${mdi(q.q_en)}</div>` : ""}
+    <div class="body"></div><div class="fb"></div>`;
+  const body = $(".body", el), fb = $(".fb", el);
+  let done = false;
+  const finish = (ok, detail) => {
+    if (done) return; done = true;
+    el.dataset.result = ok ? "right" : "wrong";
+    if (opts.deferred) { opts.onDone?.(ok); return; }
+    showFeedback(q, fb, ok, detail, opts);
+    opts.onDone?.(ok);
+  };
+  const keyOf = i => String.fromCharCode(65 + i);
+
+  if (q.type === "mcq" || q.type === "multi") {
+    const order = shuffle(q.options.map((t, i) => i));
+    body.innerHTML = `<div class="opts">${order.map((oi, k) => `<button class="opt" data-i="${oi}"><span class="k">${keyOf(k)}</span><span>${md(q.options[oi]).replace(/^<p>|<\/p>$/g, "")}</span></button>`).join("")}</div>
+      ${q.type === "multi" ? `<div class="row" style="margin-top:10px"><button class="btn primary chk">Check</button></div>` : ""}`;
+    const btns = $$(".opt", body);
+    const correctSet = new Set(q.type === "mcq" ? [q.answer] : q.answer);
+    const reveal = picked => btns.forEach(b => {
+      const i = +b.dataset.i; b.disabled = true;
+      if (correctSet.has(i)) b.classList.add("right"); else if (picked.has(i)) b.classList.add("wrong");
+    });
+    if (q.type === "mcq") {
+      btns.forEach(b => b.onclick = () => {
+        const i = +b.dataset.i;
+        if (opts.deferred) { btns.forEach(x => x.classList.toggle("sel", x === b)); el.dataset.result = i === q.answer ? "right" : "wrong"; el._commit = () => { reveal(new Set([i])); showFeedback(q, fb, i === q.answer, null, opts); }; opts.onPick?.(); return; }
+        reveal(new Set([i])); finish(i === q.answer);
+      });
+    } else {
+      btns.forEach(b => b.onclick = () => b.classList.toggle("sel"));
+      $(".chk", body).onclick = () => {
+        const picked = new Set(btns.filter(b => b.classList.contains("sel")).map(b => +b.dataset.i));
+        const ok = picked.size === correctSet.size && [...picked].every(i => correctSet.has(i));
+        $(".chk", body).disabled = true;
+        if (opts.deferred) { // exam sprint: lock the choice, no feedback until the end
+          btns.forEach(b => b.disabled = true);
+          el.dataset.result = ok ? "right" : "wrong";
+          el._commit = () => { reveal(picked); showFeedback(q, fb, ok, null, opts); };
+          opts.onPick?.(); return;
+        }
+        reveal(picked); finish(ok);
+      };
+    }
+    el._keys = k => { const b = btns[k]; if (b && !b.disabled) b.click(); };
+  } else if (q.type === "tf") {
+    body.innerHTML = `<div class="opts" style="grid-template-columns:1fr 1fr"><button class="opt" data-v="true"><span class="k">T</span>${TF(true)}</button><button class="opt" data-v="false"><span class="k">${EN() ? "F" : "N"}</span>${TF(false)}</button></div>`;
+    const btns = $$(".opt", body);
+    btns.forEach(b => b.onclick = () => {
+      const v = b.dataset.v === "true", ok = v === q.answer;
+      if (opts.deferred) { btns.forEach(x => x.classList.toggle("sel", x === b)); el.dataset.result = ok ? "right" : "wrong"; el._commit = () => { btns.forEach(x => { x.disabled = true; if ((x.dataset.v === "true") === q.answer) x.classList.add("right"); else if (x === b) x.classList.add("wrong"); }); showFeedback(q, fb, ok, null, opts); }; opts.onPick?.(); return; }
+      btns.forEach(x => { x.disabled = true; if ((x.dataset.v === "true") === q.answer) x.classList.add("right"); else if (x === b) x.classList.add("wrong"); });
+      finish(ok);
+    });
+    el._keys = k => btns[k]?.click();
+  } else if (q.type === "short") {
+    body.innerHTML = `<div class="short"><input placeholder="Type a few words… (Enter to check)" autocomplete="off"></div>
+      <div class="row" style="margin-top:8px"><button class="btn primary chk">Check</button><button class="btn idk">I don't know</button></div>`;
+    const inp = $("input", body);
+    const go = give => {
+      const v = give ? "" : inp.value;
+      if (!give && !v.trim()) return inp.focus();
+      const ok = !give && checkShort(v, q.answer);
+      inp.disabled = true; $$("button", body).forEach(b => b.disabled = true);
+      if (opts.deferred) { el.dataset.result = ok ? "right" : "wrong"; el._commit = () => showFeedback(q, fb, ok, { typed: v }, opts); opts.onPick?.(); return; }
+      finish(ok, { typed: v });
+    };
+    $(".chk", body).onclick = () => go(false);
+    $(".idk", body).onclick = () => go(true);
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.stopPropagation(); go(false); } });
+    el._focus = () => inp.focus();
+  } else if (q.type === "order") {
+    const order = shuffle(q.options.map((t, i) => i));
+    body.innerHTML = `<p class="small muted" style="margin-top:8px">Click the items in the correct order (click a placed item to remove it).</p>
+      <div class="opts">${order.map(i => `<button class="opt" data-i="${i}"><span>${mdi(q.options[i])}</span></button>`).join("")}</div>
+      <div class="seq"></div><div class="row" style="margin-top:8px"><button class="btn primary chk" disabled>Check</button></div>`;
+    const seq = [], seqEl = $(".seq", body), chk = $(".chk", body);
+    const draw = () => {
+      seqEl.innerHTML = seq.map((i, k) => `<span class="it" data-k="${k}">${k + 1}. ${mdi(q.options[i])}</span>`).join("");
+      $$(".opt", body).forEach(b => b.disabled = seq.includes(+b.dataset.i));
+      $$(".it", seqEl).forEach(s => s.onclick = () => { if (done) return; seq.splice(+s.dataset.k, 1); draw(); });
+      chk.disabled = seq.length !== q.options.length;
+    };
+    $$(".opt", body).forEach(b => b.onclick = () => { seq.push(+b.dataset.i); draw(); });
+    chk.onclick = () => {
+      const ok = seq.every((v, k) => v === k);
+      chk.disabled = true; $$(".opt", body).forEach(b => b.disabled = true);
+      if (opts.deferred) { el.dataset.result = ok ? "right" : "wrong"; el._commit = () => showFeedback(q, fb, ok, null, opts); opts.onPick?.(); return; }
+      finish(ok);
+    };
+  }
+  return el;
+}
+function showFeedback(q, fb, ok, detail, opts) {
+  let ans = "";
+  if (q.type === "short") ans = `<p><b>Accepted:</b> ${q.answer.map(esc).join(" · ")}</p>`;
+  if (q.type === "order") ans = `<ol>${q.options.map(o => `<li>${mdi(o)}</li>`).join("")}</ol>`;
+  if (q.type === "tf") ans = `<p><b>Answer:</b> ${TF(q.answer)}</p>`;
+  const c = S.byId[q.concept];
+  fb.innerHTML = `<div class="feedback ${ok ? "ok" : "bad"}">
+    <div class="verdict">${ok ? "Correct" : "Not quite"}${detail?.typed ? ` <span class="muted small">— you wrote “${esc(detail.typed)}”</span>` : ""}</div>
+    ${ans}${md(q.explanation)}
+    <div class="row small">${c ? `<a href="#/${S.setId}/learn/${c.id}">Open concept: ${mdi(T(c))}</a>` : ""}
+    ${!ok && q.type === "short" && detail?.typed ? `<span class="spacer"></span><button class="btn override">I was right</button>` : ""}</div>
+  </div>`;
+  const ov = $(".override", fb);
+  if (ov) ov.onclick = () => { opts.onOverride?.(); grade(q.id, "right"); fb.querySelector(".feedback").className = "feedback ok"; fb.querySelector(".verdict").textContent = "Counted as correct"; ov.remove(); };
+}
+
+/* ---------- quiz ---------- */
+function viewQuiz() {
+  const set = S.set, ex = set.exam || {};
+  const types = [...new Set(set.questions.map(q => q.type))];
+  const secs = sectionsOf(set);
+  const box = ch => `<label><input type="checkbox" name="ch" value="${ch.id}" checked> ${esc(chT(ch))} <span class="muted small">(${set.questions.filter(q => S.byId[q.concept]?.chapter === ch.id).length})</span></label>`;
+  const chapterBoxes = () => secs.length
+    ? secs.map(s => `<div class="secgroup"><div class="sechead">${esc(s.title)}</div><div class="cols">${s.chapters.map(box).join("")}</div></div>`).join("")
+    : `<div class="cols">${set.chapters.map(box).join("")}</div>`;
+  main.innerHTML = `<div class="panel setup">
+    <h2>Quiz</h2>
+    <fieldset><legend>Chapters</legend>${chapterBoxes()}
+      <div class="row small" style="margin-top:6px"><a id="all">all</a><a id="none">none</a>${secs.map((s, i) => `<a class="secpick" data-sec="${i}" title="Only the ${esc(s.title)} chapters">only ${esc(s.title)}</a>`).join("")}</div></fieldset>
+    <fieldset><legend>Question types</legend><div class="cols">${types.map(t => `<label><input type="checkbox" name="ty" value="${t}" checked> ${TYPE_LABEL[t] || t}</label>`).join("")}</div></fieldset>
+    <fieldset><legend>How many & which first</legend><div class="row">
+      <label><input type="radio" name="n" value="10" checked> 10</label><label><input type="radio" name="n" value="20"> 20</label><label><input type="radio" name="n" value="40"> 40</label><label><input type="radio" name="n" value="9999"> all</label>
+      <span class="spacer"></span>
+      <label><input type="checkbox" id="weak" checked> weakest first (wrong / unseen)</label></div></fieldset>
+    <div class="row">
+      <button class="btn primary" id="go">Start practice</button>
+      ${UNI() ? `<button class="btn" id="sprint" title="Timed, feedback only at the end — like the real test">⏱ Exam sprint${ex.minutes ? ` (${ex.minutes} min)` : ""}</button>`
+        : `<button class="btn" id="sprint" title="Timed, feedback only at the end">⏱ Timed challenge</button><label class="small">for <input id="mins" type="number" min="1" max="120" value="${settings().challengeMin || 10}" style="width:56px;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)"> min</label>`}
+      <span class="spacer"></span><span class="small muted" id="hist"></span>
+    </div></div>`;
+  const h = (P().history || []).filter(r => r.mode === "sprint").slice(-3);
+  if (h.length) $("#hist").textContent = (UNI() ? "Last sprints: " : "Last challenges: ") + h.map(r => `${r.score}/${r.total}`).join(", ");
+  $("#all").onclick = () => $$("input[name=ch]").forEach(i => i.checked = true);
+  $("#none").onclick = () => $$("input[name=ch]").forEach(i => i.checked = false);
+  $$(".secpick").forEach(a => a.onclick = () => {
+    const ids = new Set(secs[+a.dataset.sec].chapters.map(ch => ch.id));
+    $$("input[name=ch]").forEach(i => i.checked = ids.has(i.value));
+  });
+  const pick = () => {
+    const chs = new Set($$("input[name=ch]:checked").map(i => i.value));
+    const tys = new Set($$("input[name=ty]:checked").map(i => i.value));
+    const n = +$("input[name=n]:checked").value;
+    let pool = set.questions.filter(q => chs.has(S.byId[q.concept]?.chapter) && tys.has(q.type));
+    pool = shuffle(pool);
+    if ($("#weak").checked) {
+      const score = q => { const c = P().cards?.[q.id]; return c ? c.box - (c.wrong > c.right ? 1 : 0) : -0.5; };
+      pool.sort((a, b) => score(a) - score(b));
+    }
+    return shuffle(pool.slice(0, n));
+  };
+  $("#go").onclick = () => { const qs = pick(); if (qs.length) runQuiz(qs, false); else toast("No questions match"); };
+  $("#sprint").onclick = () => {
+    const qs = pick(); if (!qs.length) return toast("No questions match");
+    if (UNI()) return runQuiz(qs.slice(0, Math.max(10, Math.min(qs.length, ex.questions || 15))), true, (ex.minutes || 10) * 60);
+    const m = Math.max(1, Math.min(120, +$("#mins").value || 10));
+    (S.prog.settings || (S.prog.settings = {})).challengeMin = m; saveProgress();
+    runQuiz(qs, true, m * 60);
+  };
+}
+function runQuiz(qs, sprint, seconds) {
+  let i = 0, right = 0, timerH = null, left = seconds;
+  const results = [];
+  main.innerHTML = `<div class="qtop"><span id="qn" class="chip"></span><div class="bar-track"><div class="bar-fill" id="qbar"></div></div>${sprint ? `<span class="timer" id="timer"></span>` : ""}<button class="btn" id="quit">End</button></div><div id="qhost"></div><div class="row" id="qnav"></div>`;
+  const host = $("#qhost"), nav = $("#qnav");
+  const finishAll = () => {
+    clearInterval(timerH); document.onkeydown = null;
+    if (sprint) {
+      results.forEach(r => { if (r.el.dataset.result) grade(r.q.id, r.el.dataset.result === "right" ? "right" : "wrong"); });
+      right = results.filter(r => r.el.dataset.result === "right").length;
+    }
+    const total = sprint ? qs.length : Math.max(1, results.filter(r => r.el.dataset.result).length);
+    logRun(sprint ? "sprint" : "practice", right, total);
+    const wrong = results.filter(r => sprint ? r.el.dataset.result !== "right" : r.el.dataset.result === "wrong");
+    main.innerHTML = `<div class="panel" style="text-align:center"><div class="score">${right} / ${total}</div>
+      <p class="muted">${Math.round(100 * right / total)}%${sprint ? ` · ${Math.floor((seconds - left) / 60)}:${String((seconds - left) % 60).padStart(2, "0")} used` : ""}</p>
+      <div class="row" style="justify-content:center"><a class="btn primary" href="#/${S.setId}/quiz" id="again">New quiz</a>${wrong.length ? `<button class="btn" id="retry">Retry the ${wrong.length} I missed</button>` : ""}</div></div>
+      ${wrong.length ? `<h2 style="margin-top:22px">Review</h2><div id="rev"></div>` : ""}`;
+    $("#again").onclick = e => { e.preventDefault(); viewQuiz(); };
+    if (wrong.length) {
+      $("#retry").onclick = () => runQuiz(shuffle(wrong.map(r => r.q)), false);
+      const rev = $("#rev");
+      wrong.forEach(r => { rev.appendChild(r.el); if (r.el._commit) r.el._commit(); else if (!r.el.dataset.result) { r.el.querySelector(".fb").innerHTML = ""; showFeedback(r.q, r.el.querySelector(".fb"), false, null, {}); } });
+    }
+  };
+  const show = () => {
+    if (i >= qs.length) return finishAll();
+    $("#qn").textContent = `${i + 1} / ${qs.length}`;
+    $("#qbar").style.width = `${100 * i / qs.length}%`;
+    const q = qs[i];
+    const el = questionEl(q, {
+      number: i + 1, deferred: sprint,
+      onDone: ok => { if (!sprint) { grade(q.id, ok ? "right" : "wrong"); if (ok) right++; nextBtn(); } },
+      onPick: () => nextBtn(),
+      onOverride: () => right++,
+    });
+    results.push({ q, el });
+    host.innerHTML = ""; host.appendChild(el); nav.innerHTML = "";
+    el._focus?.();
+  };
+  const nextBtn = () => {
+    nav.innerHTML = `<button class="btn primary" id="next">${i + 1 < qs.length ? "Next →" : "Finish"}</button><span class="small muted">Enter</span>`;
+    $("#next").onclick = () => { i++; show(); };
+    $("#next").focus();
+  };
+  document.onkeydown = e => {
+    if (e.target.tagName === "INPUT") return;
+    const el = results[results.length - 1]?.el;
+    if (/^[1-6]$/.test(e.key)) el?._keys?.(+e.key - 1);
+    else if (/^[a-f]$/i.test(e.key) && el?._keys) el._keys(e.key.toUpperCase().charCodeAt(0) - 65);
+    else if (e.key === "Enter" && $("#next")) { e.preventDefault(); $("#next").click(); }
+  };
+  $("#quit").onclick = () => finishAll();
+  if (sprint) {
+    const tick = () => {
+      const t = $("#timer"); if (!t) return clearInterval(timerH);
+      t.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      t.classList.toggle("low", left <= 60);
+      if (left-- <= 0) { toast("Time is up!"); finishAll(); }
+    };
+    tick(); timerH = setInterval(tick, 1000);
+  }
+  show();
+}
+
+/* ---------- flashcards (concepts + questions, Leitner) ---------- */
+function viewCards() {
+  const set = S.set;
+  const all = [
+    ...set.concepts.map(c => ({ key: "c:" + c.id, kind: "concept", c })),
+    ...set.questions.filter(q => q.type !== "order").map(q => ({ key: q.id, kind: "q", q })),
+  ];
+  const BOX_NAMES = ["new", "box 1", "box 2", "box 3", "box 4", "box 5"];
+  let only = null; // study only this box (null = all)
+  main.innerHTML = `<div class="row viewhead"><h2 style="margin:0">Flashcards</h2><span class="spacer"></span>
+      <label class="chip toggle"><input type="radio" name="fk" value="concept" checked> concepts</label>
+      <label class="chip toggle"><input type="radio" name="fk" value="q"> questions</label>
+      <label class="chip toggle"><input type="radio" name="fk" value="all"> both</label></div>
+    <div class="boxes">${BOX_NAMES.map((n, i) => `<button class="b" data-b="${i}" title="Show the cards in ${n}"><b>0</b><span class="small muted">${n}</span></button>`).join("")}</div>
+    <div id="boxlist"></div>
+    <div id="onlybar"></div>
+    <div id="fc"></div>`;
+  const kindPool = () => { const kind = $("input[name=fk]:checked").value; return all.filter(x => kind === "all" || x.kind === kind); };
+  const boxOf = x => P().cards?.[x.key]?.box || 0;
+  const refresh = () => {
+    const pool = kindPool();
+    $$(".boxes .b").forEach(btn => {
+      const i = +btn.dataset.b;
+      btn.querySelector("b").textContent = pool.filter(x => boxOf(x) === i).length;
+      btn.classList.toggle("on", btn.dataset.open === "1" || only === i);
+    });
+    $("#onlybar").innerHTML = only == null ? "" : `<div class="row small" style="margin:-6px 0 14px"><span class="chip">Studying only ${BOX_NAMES[only]}</span><a id="allboxes">back to all boxes</a></div>`;
+    if (only != null) $("#allboxes").onclick = () => { only = null; refresh(); next(); };
+  };
+  const when = due => {
+    const m = Math.round((due - Date.now()) / 60000);
+    if (!due || m <= 0) return "due now";
+    return m < 60 ? `in ${m} min` : m < 60 * 24 ? `in ${Math.round(m / 60)} h` : `in ${Math.round(m / 1440)} d`;
+  };
+  const showList = i => {
+    const host = $("#boxlist");
+    const btn = $(`.boxes .b[data-b="${i}"]`);
+    const wasOpen = btn.dataset.open === "1";
+    $$(".boxes .b").forEach(b => b.dataset.open = "");
+    if (wasOpen) { host.innerHTML = ""; refresh(); return; }
+    btn.dataset.open = "1";
+    const items = kindPool().filter(x => boxOf(x) === i);
+    host.innerHTML = `<div class="panel boxpanel"><div class="row"><h3 style="margin:0">${BOX_NAMES[i]} · ${items.length} card${items.length === 1 ? "" : "s"}</h3><span class="spacer"></span>
+        ${items.length ? `<button class="btn primary" id="studybox">Study only these</button>` : ""}<button class="btn" id="closebox">Close</button></div>
+      ${items.length ? `<ul class="boxitems">${items.map(x => {
+        const c = P().cards?.[x.key];
+        const stats = c ? `<span class="muted small">✓${c.right} ✗${c.wrong} · ${when(c.due)}</span>` : "";
+        if (x.kind === "concept") return `<li><a href="#/${S.setId}/learn/${x.c.id}">${mdi(T(x.c))}</a> ${!EN() && x.c.term_en ? `<span class="small" style="color:var(--purple)">${mdi(x.c.term_en)}</span>` : ""} ${stats}</li>`;
+        const q = qv(x.q), ans = q.type === "mcq" ? mdi(q.options[q.answer]) : q.type === "multi" ? q.answer.map(k => mdi(q.options[k])).join(" · ") : q.type === "tf" ? TF(q.answer) : q.answer.map(esc).join(" · ");
+        return `<li><details><summary>${md(q.q).replace(/^<p>|<\/p>$/g, "")} ${stats}</summary><div class="small" style="margin:6px 0 4px"><b>${ans}</b> — ${md(q.explanation).replace(/^<p>|<\/p>$/g, "")}</div></details></li>`;
+      }).join("")}</ul>` : `<p class="muted" style="margin-top:10px">Empty.</p>`}</div>`;
+    $("#closebox").onclick = () => showList(i);
+    const sb = $("#studybox");
+    if (sb) sb.onclick = () => { only = i; btn.dataset.open = ""; host.innerHTML = ""; refresh(); next(); };
+    refresh();
+  };
+  $$(".boxes .b").forEach(b => b.onclick = () => showList(+b.dataset.b));
+  const next = () => {
+    let pool = kindPool();
+    if (only != null) {
+      pool = pool.filter(x => boxOf(x) === only);
+      if (!pool.length) { only = null; refresh(); toast("That box is empty now"); pool = kindPool(); }
+      else return showCard(pool[Math.floor(Math.random() * pool.length)], false);
+    }
+    const now = Date.now();
+    const due = pool.filter(x => (P().cards?.[x.key]?.due || 0) <= now);
+    const src = due.length ? due : pool;
+    // missed / partly-known cards that are due come back first (lowest box first), new cards after them
+    const rank = x => { const b = boxOf(x); return b === 0 ? 99 : b; };
+    const lowest = Math.min(...src.map(rank));
+    const cand = src.filter(x => rank(x) === lowest);
+    showCard(cand[Math.floor(Math.random() * cand.length)], !due.length);
+  };
+  const showCard = (x, ahead) => {
+    const fc = $("#fc");
+    let front, back;
+    if (x.kind === "concept") {
+      const c = cv(x.c);
+      front = `<div class="small muted">Explain in your own words</div><div class="front">${mdi(c.term)}</div>${c.term_en ? `<div class="en-term" style="color:var(--purple)">${mdi(c.term_en)}</div>` : ""}`;
+      back = `<div class="def">${md(c.definition)}</div>${c.key_points?.length ? `<ul>${c.key_points.map(k => `<li>${md(k).replace(/^<p>|<\/p>$/g, "")}</li>`).join("")}</ul>` : ""}<a href="#/${S.setId}/learn/${c.id}" class="small">Open full concept</a>`;
+    } else {
+      const q = qv(x.q);
+      front = `<div class="front">${mdi(q.q)}</div>${q.q_en ? `<div class="prompt-en" style="color:var(--purple);font-style:italic">${mdi(q.q_en)}</div>` : ""}`;
+      const ans = q.type === "mcq" ? mdi(q.options[q.answer]) : q.type === "multi" ? q.answer.map(i => mdi(q.options[i])).join("<br>") : q.type === "tf" ? TF(q.answer) : q.answer.map(esc).join(" · ");
+      back = `<p style="font-size:1.1rem"><b>${ans}</b></p>${md(q.explanation)}`;
+    }
+    const c = P().cards?.[x.key];
+    fc.innerHTML = `${ahead ? `<p class="small muted">Nothing due right now — studying ahead.</p>` : ""}
+      <div class="panel card" id="flip"><span class="face-label tag">${x.kind === "concept" ? "concept" : "question"}${c ? ` · box ${c.box}` : " · new"}</span>${front}<div class="back" hidden>${back}</div>
+      <p class="small muted hint" style="margin-top:14px">Click or press Space to flip</p></div>
+      <div class="grade" hidden><button class="btn bad" data-r="wrong">Didn't know (1)</button><button class="btn mid" data-r="hard">Partly (2)</button><button class="btn good" data-r="right">Knew it (3)</button></div>`;
+    const flip = () => { $(".back", fc).hidden = false; $(".hint", fc).hidden = true; $(".grade", fc).hidden = false; };
+    $("#flip").onclick = e => { if (e.target.tagName !== "A") flip(); };
+    $$(".grade .btn", fc).forEach(b => b.onclick = () => { grade(x.key, b.dataset.r); refresh(); next(); });
+    document.onkeydown = e => {
+      if (e.code === "Space") { e.preventDefault(); flip(); }
+      else if (!$(".grade", fc).hidden && ["1", "2", "3"].includes(e.key)) $$(".grade .btn", fc)[+e.key - 1].click();
+    };
+  };
+  $$("input[name=fk]").forEach(r => r.onchange = () => { $("#boxlist").innerHTML = ""; $$(".boxes .b").forEach(b => b.dataset.open = ""); refresh(); next(); });
+  refresh(); next();
+}
+/* ---------- duel: which of two easily-confused concepts does a statement describe? ---------- */
+function maskTerms(text, ...concepts) {
+  let t = text;
+  for (const c of concepts) for (const term of [c.term, c.term_en, ...(c.aliases || [])].filter(Boolean)) {
+    const re = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+    t = t.replace(re, "▢▢▢");
+  }
+  return t;
+}
+function viewDuel() {
+  const pairs = [];
+  const seen = new Set();
+  S.set.concepts.forEach(a => (a.confused_with || []).forEach(v => {
+    const b = S.byId[v.id]; if (!b) return;
+    const k = [a.id, b.id].sort().join("|"); if (seen.has(k)) return; seen.add(k);
+    if ((a.key_points?.length || 0) + (b.key_points?.length || 0) >= 2) pairs.push([a, b]);
+  }));
+  for (const pr of pairs) { pr[0] = cv(pr[0]); pr[1] = cv(pr[1]); }
+  if (!pairs.length) { main.innerHTML = `<div class="panel"><h2>Duel</h2><p>This set has no “don't confuse with” pairs yet.</p></div>`; return; }
+  let round = 0, score = 0, combo = 0, best = 0;
+  const ROUNDS = 12;
+  main.innerHTML = `<div class="panel duel"><div class="row"><h2 style="margin:0">Confusion duel</h2><span class="spacer"></span><span class="chip" id="dr"></span><span class="chip">Score <b id="ds">0</b></span><span class="combo" id="dc"></span></div>
+    <p class="small muted">A statement about one of two easily-confused concepts. Which one is it? (keys 1 / 2)</p><div id="dh"></div></div>`;
+  const play = () => {
+    if (round >= ROUNDS) {
+      logRun("duel", score, ROUNDS);
+      $("#dh").innerHTML = `<div style="text-align:center"><div class="score">${score} / ${ROUNDS}</div><p class="muted">Best combo: ${best}</p><button class="btn primary" id="dagain">Play again</button></div>`;
+      $("#dagain").onclick = viewDuel; document.onkeydown = null; return;
+    }
+    const [a, b] = pairs[Math.floor(Math.random() * pairs.length)];
+    const pool = [...(a.key_points || []).map(k => [a, k]), ...(b.key_points || []).map(k => [b, k])];
+    const [owner, stmt] = pool[Math.floor(Math.random() * pool.length)];
+    const sides = shuffle([a, b]);
+    $("#dr").textContent = `Round ${round + 1}/${ROUNDS}`;
+    $("#dh").innerHTML = `<div class="stmt">${md(maskTerms(stmt, a, b)).replace(/^<p>|<\/p>$/g, "")}</div>
+      <div class="pick">${sides.map((c, i) => `<button class="opt" data-id="${c.id}"><span class="k">${i + 1}</span>${mdi(T(c))}</button>`).join("")}</div><div id="dfb"></div>`;
+    const btns = $$(".pick .opt");
+    const answer = btn => {
+      if (btns[0].disabled) return;
+      const ok = btn.dataset.id === owner.id;
+      btns.forEach(x => { x.disabled = true; if (x.dataset.id === owner.id) x.classList.add("right"); else if (x === btn) x.classList.add("wrong"); });
+      combo = ok ? combo + 1 : 0; best = Math.max(best, combo); score += ok ? 1 : 0;
+      $("#ds").textContent = score; $("#dc").textContent = combo >= 2 ? `combo ×${combo}` : "";
+      const diff = (a.confused_with || []).find(v => v.id === b.id)?.difference || (b.confused_with || []).find(v => v.id === a.id)?.difference || "";
+      $("#dfb").innerHTML = `<div class="feedback ${ok ? "ok" : "bad"}"><div class="verdict">${ok ? "Correct" : "No"} — it's ${mdi(owner.term)}</div>${md(diff)}<div class="row"><button class="btn primary" id="dn">Next (Enter)</button></div></div>`;
+      $("#dn").onclick = () => { round++; play(); }; $("#dn").focus();
+    };
+    btns.forEach(x => x.onclick = () => answer(x));
+    document.onkeydown = e => { if (e.key === "1" || e.key === "2") answer(btns[+e.key - 1]); };
+  };
+  play();
+}
+
+/* ---------- glossary ---------- */
+function viewGlossary() {
+  const rows = [
+    ...(S.set.glossary || []).map(g => ({ sr: g.sr, en: g.en, note: g.note || "" })),
+    ...S.set.concepts.map(c => ({ sr: c.term, en: c.term_en || "", note: c.definition, id: c.id })),
+  ].sort((a, b) => a.sr.localeCompare(b.sr, "sr"));
+  main.innerHTML = `<h2 style="margin-bottom:6px">Glossary</h2><p class="small muted">Serbian ↔ English. Concept terms link to their explanation.</p>
+    <input class="search" id="gq" placeholder="Search in Serbian or English…">
+    <table class="gl"><thead><tr><th>Srpski</th><th>English</th><th>Note</th></tr></thead><tbody>${rows.map(r =>
+      `<tr data-s="${esc(norm(r.sr + " " + r.en + " " + r.note))}"><td>${r.id ? `<a href="#/${S.setId}/learn/${r.id}">${esc(r.sr)}</a>` : esc(r.sr)}</td><td>${esc(r.en)}</td><td class="small">${md(r.note).replace(/^<p>|<\/p>$/g, "")}</td></tr>`).join("")}</tbody></table>`;
+  $("#gq").addEventListener("input", e => { const q = norm(e.target.value); $$("tbody tr").forEach(tr => tr.hidden = !!q && !tr.dataset.s.includes(q)); });
+  $("#gq").focus({ preventScroll: true });
+}
+
+/* ---------- concept map (layered by dependencies) ---------- */
+function viewMap() {
+  const set = S.set;
+  main.innerHTML = `<div class="row viewhead" style="margin-bottom:4px"><h2 style="margin:0">Concept map</h2><span class="spacer"></span>
+    <select id="mch" class="chip" style="padding:6px 10px"><option value="">All chapters</option>${(() => {
+      const opt = c => `<option value="${c.id}">${esc(chT(c))}</option>`;
+      const secs = sectionsOf(set);
+      return secs.length ? secs.map(s => `<optgroup label="${esc(s.title)}">${s.chapters.map(opt).join("")}</optgroup>`).join("") : set.chapters.map(opt).join("");
+    })()}</select></div>
+    <div class="legend"><span>Arrows point from a concept to what builds on it.</span><span>🟩 understood</span><span>dashed = from another chapter</span><span>Hover to highlight, click to open.</span></div>
+    <div class="mapwrap" id="mw"></div>`;
+  const draw = chId => {
+    let nodes = set.concepts.filter(c => !chId || c.chapter === chId);
+    const inSet = new Set(nodes.map(c => c.id));
+    const ghosts = new Set();
+    if (chId) nodes.forEach(c => (c.depends_on || []).forEach(d => { if (!inSet.has(d) && S.byId[d]) ghosts.add(d); }));
+    nodes = [...[...ghosts].map(id => S.byId[id]), ...nodes];
+    const ids = new Set(nodes.map(c => c.id));
+    const level = {};
+    const lv = (c, stack = new Set()) => {
+      if (level[c.id] != null) return level[c.id];
+      if (stack.has(c.id)) return 0; stack.add(c.id);
+      const ds = (c.depends_on || []).filter(d => ids.has(d) && !(ghosts.has(c.id)));
+      level[c.id] = ds.length ? 1 + Math.max(...ds.map(d => lv(S.byId[d], stack))) : 0;
+      return level[c.id];
+    };
+    nodes.forEach(c => lv(c));
+    const cols = {};
+    nodes.forEach(c => (cols[level[c.id]] || (cols[level[c.id]] = [])).push(c));
+    const W = 190, H = 34, GX = 70, GY = 14, PAD = 20;
+    const pos = {};
+    let maxRows = 0;
+    Object.keys(cols).forEach(l => { cols[l].forEach((c, r) => pos[c.id] = { x: PAD + l * (W + GX), y: PAD + r * (H + GY) }); maxRows = Math.max(maxRows, cols[l].length); });
+    const width = PAD * 2 + Object.keys(cols).length * (W + GX) - GX, height = PAD * 2 + maxRows * (H + GY) - GY;
+    const edges = [];
+    nodes.forEach(c => (c.depends_on || []).forEach(d => { if (pos[d] && pos[c.id] && !ghosts.has(c.id)) edges.push([d, c.id]); }));
+    const trunc = s => s.length > 26 ? s.slice(0, 25) + "…" : s;
+    $("#mw").innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" opacity=".5"/></marker></defs>
+      ${edges.map(([a, b]) => { const p = pos[a], q = pos[b]; const x1 = p.x + W, y1 = p.y + H / 2, x2 = q.x, y2 = q.y + H / 2, mx = (x1 + x2) / 2;
+        return `<path class="edge" data-a="${a}" data-b="${b}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 2},${y2}" marker-end="url(#ah)"/>`; }).join("")}
+      ${nodes.map(c => { const p = pos[c.id]; return `<g class="node${isRead(c.id) ? " read" : ""}${ghosts.has(c.id) ? " ghost" : ""}" data-id="${c.id}" transform="translate(${p.x},${p.y})"><title>${esc(plain(T(c)))}${!EN() && c.term_en ? " — " + esc(plain(c.term_en)) : ""}\n${esc(plain(trf(c, "definition")))}</title><rect width="${W}" height="${H}" rx="8"/><text x="10" y="${H / 2 + 4}">${esc(trunc(plain(T(c))))}</text></g>`; }).join("")}
+    </svg>`;
+    $$("#mw .node").forEach(g => {
+      g.onclick = () => location.hash = `#/${S.setId}/learn/${g.dataset.id}`;
+      g.onmouseenter = () => $$("#mw .edge").forEach(e => e.classList.toggle("hl", e.dataset.a === g.dataset.id || e.dataset.b === g.dataset.id));
+      g.onmouseleave = () => $$("#mw .edge").forEach(e => e.classList.remove("hl"));
+    });
+  };
+  $("#mch").onchange = e => draw(e.target.value);
+  draw(set.chapters[0]?.id || "");
+  $("#mch").value = set.chapters[0]?.id || "";
+}
+
+const syncHdr = () => document.documentElement.style.setProperty("--hdr", $("header.top").offsetHeight + "px");
+new ResizeObserver(syncHdr).observe($("header.top")); syncHdr();
+loadOverall().finally(route);

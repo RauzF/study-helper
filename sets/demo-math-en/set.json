@@ -1,0 +1,213 @@
+{
+ "schema": 1,
+ "id": "demo-math-en",
+ "type": "self-study",
+ "languages": {
+  "material": "en",
+  "explanations": "en"
+ },
+ "title": "Demo — math rendering (linear algebra)",
+ "subject": "Example set (safe to delete)",
+ "description": "Three linear-algebra concepts showing inline math, display math, matrices and math in answers. Fully English.",
+ "sources": [
+  {
+   "id": "general",
+   "title": "Standard linear algebra",
+   "pages": "-"
+  }
+ ],
+ "chapters": [
+  {
+   "id": "matrices",
+   "title": "Matrices as transformations",
+   "summary": "Matrix–vector and matrix–matrix products, and the special vectors a matrix only stretches."
+  }
+ ],
+ "concepts": [
+  {
+   "id": "matrix-vector",
+   "chapter": "matrices",
+   "term": "Matrix–vector product",
+   "definition": "For $A \\in \\mathbb{R}^{m\\times n}$ and $x \\in \\mathbb{R}^n$, $Ax$ is the linear combination of the columns of $A$ with weights $x_1,\\dots,x_n$.",
+   "explanation": "Read $Ax$ column-wise: each entry of $x$ says how much of the matching column to take.\n\n$$A x = x_1 a_1 + x_2 a_2 + \\dots + x_n a_n$$\n\nSo a matrix is fully described by **where it sends the basis vectors**: column $j$ is the image of $e_j$.",
+   "example": "$$\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix} \\begin{bmatrix} 5 \\\\ 6 \\end{bmatrix} = 5 \\begin{bmatrix} 1 \\\\ 3 \\end{bmatrix} + 6 \\begin{bmatrix} 2 \\\\ 4 \\end{bmatrix} = \\begin{bmatrix} 17 \\\\ 39 \\end{bmatrix}$$",
+   "key_points": [
+    "$Ax$ is a combination of the columns of $A$.",
+    "Column $j$ of $A$ is $A e_j$, the image of the $j$-th basis vector.",
+    "Needs as many entries in $x$ as $A$ has columns."
+   ],
+   "depends_on": [],
+   "src": "-"
+  },
+  {
+   "id": "matrix-product",
+   "chapter": "matrices",
+   "term": "Matrix multiplication",
+   "definition": "$(AB)_{ij} = \\sum_k a_{ik} b_{kj}$; as transformations, $AB$ means *apply $B$ first, then $A$*.",
+   "explanation": "Defined when the inner sizes match: $(m\\times n)(n\\times p) \\to m\\times p$.\n\nIt is **associative** but **not commutative**: in general $AB \\neq BA$.",
+   "formula": "$$(AB)^{-1} = B^{-1}A^{-1}, \\qquad (AB)^T = B^T A^T$$",
+   "key_points": [
+    "Sizes: $(m\\times n)(n\\times p)$ gives $m\\times p$.",
+    "$AB$ = apply $B$ first, then $A$.",
+    "Not commutative; inverse and transpose reverse the order."
+   ],
+   "confused_with": [
+    {
+     "id": "matrix-vector",
+     "difference": "Matrix–vector gives a vector (one transformed point); matrix–matrix gives a new transformation (composition)."
+    }
+   ],
+   "depends_on": [
+    "matrix-vector"
+   ],
+   "src": "-"
+  },
+  {
+   "id": "eigen",
+   "chapter": "matrices",
+   "term": "Eigenvalues and eigenvectors",
+   "definition": "A nonzero $v$ with $Av = \\lambda v$ is an eigenvector of $A$; the scalar $\\lambda$ is its eigenvalue.",
+   "explanation": "Eigenvectors keep their direction under $A$ — they are only stretched by $\\lambda$.\n\nTo find them: $Av = \\lambda v \\iff (A - \\lambda I)v = 0$ has a nonzero solution $\\iff$\n\n$$\\det(A - \\lambda I) = 0$$",
+   "steps": [
+    "Solve the characteristic equation $\\det(A-\\lambda I)=0$ for $\\lambda$.",
+    "For each $\\lambda$, solve $(A-\\lambda I)v=0$ for $v \\neq 0$."
+   ],
+   "example": "$A = \\begin{bmatrix} 2 & 0 \\\\ 0 & 3 \\end{bmatrix}$ has $\\lambda_1 = 2$ with $v_1 = e_1$ and $\\lambda_2 = 3$ with $v_2 = e_2$.",
+   "key_points": [
+    "Eigenvectors keep their direction; $\\lambda$ is the stretch factor.",
+    "Eigenvalues solve $\\det(A-\\lambda I)=0$.",
+    "The zero vector is never an eigenvector."
+   ],
+   "pitfall": "$\\lambda = 0$ **is** allowed (then $A$ is singular); $v = 0$ is not.",
+   "confused_with": [
+    {
+     "id": "matrix-product",
+     "difference": "Eigen-analysis looks for vectors $A$ only scales; multiplication composes two transformations."
+    }
+   ],
+   "depends_on": [
+    "matrix-vector"
+   ],
+   "src": "-"
+  }
+ ],
+ "questions": [
+  {
+   "id": "q-mv-1",
+   "concept": "matrix-vector",
+   "type": "mcq",
+   "q": "What is $\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}\\begin{bmatrix} 5 \\\\ 6 \\end{bmatrix}$?",
+   "options": [
+    "$\\begin{bmatrix} 17 \\\\ 39 \\end{bmatrix}$",
+    "$\\begin{bmatrix} 23 \\\\ 34 \\end{bmatrix}$",
+    "$\\begin{bmatrix} 5 \\\\ 24 \\end{bmatrix}$",
+    "$\\begin{bmatrix} 11 \\\\ 39 \\end{bmatrix}$"
+   ],
+   "answer": 0,
+   "explanation": "$5\\cdot(1,3) + 6\\cdot(2,4) = (17, 39)$. The trap $(23,34)$ combines rows of the wrong matrix ($x^T A$).",
+   "difficulty": 1
+  },
+  {
+   "id": "q-mv-2",
+   "concept": "matrix-vector",
+   "type": "short",
+   "q": "Column $j$ of $A$ is the image of which vector?",
+   "answer": [
+    "e_j",
+    "ej",
+    "e j",
+    "j-th basis vector",
+    "basis vector",
+    "standard basis vector"
+   ],
+   "explanation": "$A e_j$ picks out column $j$.",
+   "difficulty": 1
+  },
+  {
+   "id": "q-mp-1",
+   "concept": "matrix-product",
+   "type": "mcq",
+   "q": "What is the size of $AB$ if $A$ is $2\\times 3$ and $B$ is $3\\times 5$?",
+   "options": [
+    "$2\\times 5$",
+    "$3\\times 3$",
+    "$5\\times 2$",
+    "undefined"
+   ],
+   "answer": 0,
+   "explanation": "Inner sizes (3) match; outer sizes remain: $2\\times 5$.",
+   "difficulty": 1
+  },
+  {
+   "id": "q-mp-2",
+   "concept": "matrix-product",
+   "type": "tf",
+   "q": "For square matrices, $AB = BA$ always holds.",
+   "answer": false,
+   "explanation": "Multiplication is not commutative, e.g. rotations and shears.",
+   "difficulty": 1
+  },
+  {
+   "id": "q-mp-3",
+   "concept": "matrix-product",
+   "type": "mcq",
+   "q": "$(AB)^{-1} =$",
+   "options": [
+    "$B^{-1}A^{-1}$",
+    "$A^{-1}B^{-1}$",
+    "$AB^{-1}$",
+    "$(BA)^{-1}$"
+   ],
+   "answer": 0,
+   "explanation": "Undo the last step first: $(AB)(B^{-1}A^{-1}) = I$.",
+   "difficulty": 2
+  },
+  {
+   "id": "q-ev-1",
+   "concept": "eigen",
+   "type": "mcq",
+   "q": "Eigenvalues of $\\begin{bmatrix} 2 & 1 \\\\ 0 & 3 \\end{bmatrix}$?",
+   "options": [
+    "$2$ and $3$",
+    "$1$ and $5$",
+    "$0$ and $5$",
+    "$2$ only"
+   ],
+   "answer": 0,
+   "explanation": "Triangular matrix: eigenvalues are the diagonal entries. Check: $\\det\\begin{bmatrix} 2-\\lambda & 1 \\\\ 0 & 3-\\lambda \\end{bmatrix} = (2-\\lambda)(3-\\lambda)$.",
+   "difficulty": 2
+  },
+  {
+   "id": "q-ev-2",
+   "concept": "eigen",
+   "type": "short",
+   "q": "Which equation do the eigenvalues solve?",
+   "answer": [
+    "det(A - lambda I) = 0",
+    "det(a-λi)=0",
+    "characteristic equation",
+    "characteristic polynomial",
+    "det a lambda i 0"
+   ],
+   "explanation": "$\\det(A-\\lambda I)=0$, the characteristic equation.",
+   "difficulty": 1
+  },
+  {
+   "id": "q-ev-3",
+   "concept": "eigen",
+   "type": "multi",
+   "q": "Which can be true for an eigenpair $(\\lambda, v)$?",
+   "options": [
+    "$\\lambda = 0$",
+    "$v$ keeps its direction under $A$",
+    "$v = 0$"
+   ],
+   "answer": [
+    0,
+    1
+   ],
+   "explanation": "$\\lambda=0$ is fine (singular $A$); $v=0$ is excluded by definition.",
+   "difficulty": 2
+  }
+ ]
+}

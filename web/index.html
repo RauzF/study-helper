@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Study Helper</title>
+<link rel="stylesheet" href="/web/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#/" title="All study sets">Study Helper</a>
+    <span id="setTitle" class="settitle"></span>
+    <span id="setStreak" class="setstreak" title="Days in a row you studied this set" hidden></span>
+    <nav id="tabs" class="tabs" hidden>
+      <a data-v="learn">Learn</a>
+      <a data-v="map">Map</a>
+      <a data-v="quiz">Quiz</a>
+      <a data-v="cards">Flashcards</a>
+      <a data-v="duel">Duel</a>
+      <a data-v="glossary">Glossary</a>
+    </nav>
+    <div class="hdr-right">
+      <span id="streak" class="chip" title="Days in a row you studied (any set)"></span>
+      <select id="lang" class="chip toggle" title="Study language" hidden><option value="both">SR + EN</option><option value="sr">SR only</option><option value="en">English</option></select>
+      <button id="theme" class="chip" title="Toggle dark mode">◐</button>
+    </div>
+  </div>
+</header>
+<div id="scroller"><main id="main" class="wrap"></main></div>
+<div id="toast" class="toast" hidden></div>
+<script src="/web/vendor/katex/katex.min.js"></script>
+<script src="/web/app.js"></script>
+</body>
+</html>

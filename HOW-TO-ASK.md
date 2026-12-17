@@ -1,0 +1,50 @@
+# How to ask Claude for Study Helper work
+
+## Before you ask
+1. **Skill**: save `theory-study-sets.skill` (in this folder) as a skill in Claude, if your plan or organization allows it.
+   Then any request for a "study set" loads it automatically.
+2. **Folder**: in the Claude desktop app, **+ → Add folder** → the folder you cloned this repo into, so Claude can read
+   the app and save sets into `sets/`.
+3. **Words**: say **"Study Helper app"** and **"study set"**. Claude recognizes the project by those names.
+
+## Pattern
+**Which app/folder** + **what to add or make** + **university or self-study** + **attach the sources**.
+
+For a study set, Claude confirms the **type** and the **two languages** (material / explanations) in one line.
+Defaults: university → the course's language for the material, English explanations; self-study → English / English.
+Say it if you want something else (e.g. "Serbian material, Serbian explanations").
+
+If you change the app, add: *"also update the set format doc in the theory-study-sets skill"*, so future study sets
+can use the new feature.
+
+## Copy-paste templates
+
+### New university study set
+> Make a university study set for my Study Helper app. Subject: [subject], theory test on [date], format:
+> [multiple choice + short answers / written answers / …], [N] minutes. Material: the attached [file], pages [A–B].
+> [Here are old tests too.]
+
+### Math-heavy subject (math rendering is built in)
+> Make a study set for my Study Helper app: [subject], math-heavy. Write formulas in LaTeX, include worked examples and
+> calculation questions. Material: the attached [files], [pages].
+
+### Self-study set (e.g. an online course)
+> Make a self-study set for my Study Helper app on [course / topic]. Here is the course outline: [paste unit + lesson
+> names]. [Or: transcripts attached.] [Math-heavy: yes/no.]
+
+### English mode for an existing non-English set
+> In my Study Helper app, add English fields (definition_en, options_en, …) to the set `[set-id]` so English mode is
+> complete.
+
+### Add to / fix an existing set
+> In my Study Helper app, the set `[set-id]` (in sets/): add pages [X–Y] from the attached PDF / more questions on
+> [topic] / fix [concept]: [what is wrong].
+
+### Something else in the app
+> In my Study Helper app, [describe the feature or bug]. Keep it standard-library Python + plain JS, no installs.
+
+## Useful facts to mention if relevant
+- Exam language and how much English you want (e.g. English explanations, original-language terms and questions with
+  an English translation).
+- Whether the professor grades by exact wording or by steps from specific PDFs.
+- Scanned PDF, Word or PowerPoint sources (these are handled differently from text PDFs).

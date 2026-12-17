@@ -1,0 +1,16 @@
+# Personal study progress — stays on this PC (the app creates it when missing)
+progress/
+
+# Study sets made from course material — only the demo set goes in the repo
+sets/*
+!sets/demo-math-en/
+
+# Local planning notes (feature designs for upcoming chats)
+DESIGN.md
+
+# Python / OS clutter
+__pycache__/
+*.pyc
+Thumbs.db
+desktop.ini
+.DS_Store
