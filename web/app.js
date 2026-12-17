@@ -1233,7 +1233,10 @@ function viewMap(arg, rest, snap) {
       g.classList.toggle("sel", id === sel);
       g.classList.toggle("chain", pre.has(id) && (!chId || S.byId[id].chapter === chId));
     });
+    pinEdges($("#mw"));
   };
+  // the selected node's own connections (its prerequisites and what builds on it) stay highlighted, as on hover
+  const pinEdges = host => host && $$(".edge", host).forEach(e => e.classList.toggle("pin", !!sel && (e.dataset.a === sel || e.dataset.b === sel)));
   const select = (id, scroll = true) => {
     sel = id; replaceHash(url()); markMain(); drawPre();
     if (scroll && id) $("#pre").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -1283,6 +1286,7 @@ function viewMap(arg, rest, snap) {
         badge: c => S.chapters[c.chapter] ? { text: String(chNo[c.chapter]), title: `Chapter ${chNo[c.chapter]}: ${chT(S.chapters[c.chapter])}` } : null,
         onClick: id => openPeek(id, false, { ctx }),
       });
+      pinEdges($("#pw"));
       // show the concept itself: right-most column, at its row
       const pw = $("#pw"), r = $(`#pw .node[data-id="${CSS.escape(sel)}"]`)?.transform.baseVal.consolidate()?.matrix;
       pw.scrollLeft = pw.scrollWidth;

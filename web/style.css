@@ -193,7 +193,7 @@ table.gl th{background:var(--sunk)}
 .node.read rect{fill:var(--ok-soft);stroke:var(--ok)}
 .node.ghost rect{stroke-dasharray:4 3;opacity:.6}
 .edge{fill:none;stroke:var(--muted);stroke-opacity:.45;stroke-width:1.3}
-.edge.hl{stroke:var(--accent);stroke-opacity:1;stroke-width:2.2}
+.edge.hl,.edge.pin{stroke:var(--accent);stroke-opacity:1;stroke-width:2.2}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:.85rem;color:var(--muted);margin:12px 0 16px}
 /* map: selected node, its prerequisite chain, the prerequisite graph below the map */
 .node.chain rect{stroke:var(--accent);stroke-opacity:.7}
