@@ -60,8 +60,8 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(-
 .bar-fill{height:100%;background:var(--accent);border-radius:99px}
 .bar-fill.ok{background:var(--ok)}
 .tag{display:inline-block;font:700 .7rem var(--font);letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:4px;background:var(--sunk);color:var(--muted)}
-.tag.sr{background:var(--accent-soft);color:var(--accent)}
-.tag.en{background:var(--purple-soft);color:var(--purple)}
+.tag.uni{background:var(--accent-soft);color:var(--accent)}
+.tag.self{background:var(--purple-soft);color:var(--purple)}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:8px;font-weight:600;z-index:50}
 
 /* home */

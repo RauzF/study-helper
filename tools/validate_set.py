@@ -35,7 +35,10 @@ def validate(path):
         warn("no 'type' (university / self-study); the app will guess")
     langs = data.get("languages") or {}
     if not (langs.get("material") or langs.get("questions")) or not langs.get("explanations"):
-        warn("languages should have 'material' and 'explanations' (e.g. sr/en or en/en)")
+        warn("languages should have 'material' and 'explanations' (language codes, e.g. de/en or en/en)")
+    tf = data.get("tf_words")
+    if tf is not None and not (isinstance(tf, list) and len(tf) == 2 and all(isinstance(w, str) and w.strip() for w in tf)):
+        err("tf_words must be a list of two non-empty strings: [\"<true>\", \"<false>\"]")
 
     chapters = {}
     for i, ch in enumerate(data["chapters"]):

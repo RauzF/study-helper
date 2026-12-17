@@ -67,8 +67,13 @@ function plain(s) { return String(s ?? "").replace(/\$+/g, "").replace(/\\(?:mat
 
 /* ---------- set kind & languages ---------- */
 // languages: material = terms/definitions/questions (source or exam language); explanations = explanation text.
-// Legacy sets used "questions" instead of "material".
-function setLangs(d = S.set) { const l = d?.languages || {}; return { mat: l.material || l.questions || "sr", exp: l.explanations || "en" }; }
+// Legacy sets used "questions" instead of "material". Sets without `languages`: English, unless they carry *_en
+// translations (the first sets were Serbian with English fields, so those keep "sr").
+function setLangs(d = S.set) {
+  const l = d?.languages || {};
+  if (d && d._matGuess == null) d._matGuess = /"(?:term|q|title)_en"\s*:/.test(JSON.stringify(d.concepts?.slice(0, 20) || []) + JSON.stringify(d.questions?.slice(0, 20) || [])) ? "sr" : "en";
+  return { mat: l.material || l.questions || d?._matGuess || "en", exp: l.explanations || "en" };
+}
 // type: "university" (exam prep) or "self-study"; legacy sets without it are inferred
 function setType(d = S.set) {
   if (d?.type) return d.type;
@@ -110,9 +115,19 @@ function nativeName(code) {
   try { const n = new Intl.DisplayNames([loc], { type: "language" }).of(code); return n ? n[0].toLocaleUpperCase(loc) + n.slice(1) : code.toUpperCase(); }
   catch (e) { return code.toUpperCase(); }
 }
-const TF_WORDS = { sr: ["Tačno", "Netačno"], hr: ["Točno", "Netočno"], bs: ["Tačno", "Netačno"], en: ["True", "False"] };
+// True/False in the material language: the set's own `tf_words` pair wins, then this table (by primary language code),
+// then English. Missing languages: add them here or give the set "tf_words": ["…", "…"].
+const TF_WORDS = {
+  en: ["True", "False"], sr: ["Tačno", "Netačno"], hr: ["Točno", "Netočno"], bs: ["Tačno", "Netačno"], sl: ["Pravilno", "Napačno"],
+  mk: ["Точно", "Неточно"], bg: ["Вярно", "Невярно"], ru: ["Верно", "Неверно"], uk: ["Правильно", "Неправильно"],
+  pl: ["Prawda", "Fałsz"], cs: ["Pravda", "Nepravda"], sk: ["Pravda", "Nepravda"], hu: ["Igaz", "Hamis"], ro: ["Adevărat", "Fals"],
+  de: ["Wahr", "Falsch"], nl: ["Waar", "Onwaar"], fr: ["Vrai", "Faux"], es: ["Verdadero", "Falso"], it: ["Vero", "Falso"],
+  pt: ["Verdadeiro", "Falso"], sv: ["Sant", "Falskt"], da: ["Sand", "Falsk"], nb: ["Sant", "Usant"], no: ["Sant", "Usant"],
+  fi: ["Tosi", "Epätosi"], el: ["Σωστό", "Λάθος"], tr: ["Doğru", "Yanlış"], sq: ["E vërtetë", "E gabuar"],
+};
 function TF(v) {
-  const en = v ? "True" : "False", m = (TF_WORDS[setLangs().mat] || TF_WORDS.en)[v ? 0 : 1];
+  const own = Array.isArray(S.set?.tf_words) && S.set.tf_words.length === 2 ? S.set.tf_words : null;
+  const en = v ? "True" : "False", m = (own || TF_WORDS[setLangs().mat.split("-")[0]] || TF_WORDS.en)[v ? 0 : 1];
   return L() === "en" ? en : L() === "sr" || m === en ? m : `${m} / ${en}`;
 }
 // localized view of a concept
@@ -138,10 +153,12 @@ function qv(q) {
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, 1800); }
+// lenient comparison form for search and short answers: lower case, no diacritics, letters/digits of ANY script kept
+const FOLD = { "đ": "dj", "ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "þ": "th", "ı": "i" };
 function norm(s) {
   return String(s).toLowerCase()
-    .replace(/đ/g, "dj").normalize("NFD").replace(/[̀-ͯ]/g, "")
-    .replace(/[^a-z0-9+#]+/g, " ").trim().replace(/\s+/g, " ");
+    .replace(/[đßæœøłþı]/g, ch => FOLD[ch]).normalize("NFD").replace(/\p{M}/gu, "")
+    .replace(/[^\p{L}\p{N}+#]+/gu, " ").trim().replace(/\s+/g, " ");
 }
 function lev(a, b) {
   const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
@@ -288,7 +305,7 @@ function viewHome() {
     const when = du == null ? "" : du < 0 ? "exam passed" : du === 0 ? "exam is TODAY" : du === 1 ? "exam tomorrow" : `exam in ${du} days`;
     const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
     return `<a class="panel setcard" href="#/${s.id}/learn">
-      <div class="small muted sub" title="${esc(s.subject)}"><span class="tag ${uni ? "sr" : "en"}">${uni ? "university" : "self-study"}</span> ${esc(s.subject)}</div>
+      <div class="small muted sub" title="${esc(s.subject)}"><span class="tag ${uni ? "uni" : "self"}">${uni ? "university" : "self-study"}</span> ${esc(s.subject)}</div>
       <h2 title="${esc(s.title)}">${esc(s.title)}</h2>
       <p class="small muted desc" title="${esc(s.description)}">${esc(s.description)}</p>
       <div class="foot">
