@@ -103,6 +103,13 @@ function sectionsOf(set) {
   }
   return out;
 }
+// language names from a code, via the browser (no list to maintain): langName("sr") = "Serbian", nativeName("sr") = "Srpski"
+function langName(code) { try { return new Intl.DisplayNames(["en"], { type: "language" }).of(code) || code.toUpperCase(); } catch (e) { return code.toUpperCase(); } }
+function nativeName(code) {
+  const loc = ["sr", "bs"].includes(code) ? code + "-Latn" : code;   // Latin script, as the sets are written
+  try { const n = new Intl.DisplayNames([loc], { type: "language" }).of(code); return n ? n[0].toLocaleUpperCase(loc) + n.slice(1) : code.toUpperCase(); }
+  catch (e) { return code.toUpperCase(); }
+}
 const TF_WORDS = { sr: ["Tačno", "Netačno"], hr: ["Točno", "Netočno"], bs: ["Tačno", "Netačno"], en: ["True", "False"] };
 function TF(v) {
   const en = v ? "True" : "False", m = (TF_WORDS[setLangs().mat] || TF_WORDS.en)[v ? 0 : 1];
@@ -781,11 +788,14 @@ function viewGlossary() {
   const rows = [
     ...(S.set.glossary || []).map(g => ({ sr: g.sr, en: g.en, note: g.note || "" })),
     ...S.set.concepts.map(c => ({ sr: c.term, en: c.term_en || "", note: c.definition, id: c.id })),
-  ].sort((a, b) => a.sr.localeCompare(b.sr, "sr"));
-  main.innerHTML = `<h2 style="margin-bottom:6px">Glossary</h2><p class="small muted">Serbian ↔ English. Concept terms link to their explanation.</p>
-    <input class="search" id="gq" placeholder="Search in Serbian or English…">
-    <table class="gl"><thead><tr><th>Srpski</th><th>English</th><th>Note</th></tr></thead><tbody>${rows.map(r =>
-      `<tr data-s="${esc(norm(r.sr + " " + r.en + " " + r.note))}"><td>${r.id ? `<a href="#/${S.setId}/learn/${r.id}">${esc(r.sr)}</a>` : esc(r.sr)}</td><td>${esc(r.en)}</td><td class="small">${md(r.note).replace(/^<p>|<\/p>$/g, "")}</td></tr>`).join("")}</tbody></table>`;
+  ].sort((a, b) => a.sr.localeCompare(b.sr, setLangs().mat));
+  // glossary entries keep the field names sr/en for any language: sr = material language, en = English
+  const mat = setLangs().mat, two = mat !== "en";
+  const intro = two ? `${esc(langName(mat))} ↔ English. Concept terms link to their explanation.` : "Terms of this set. Concept terms link to their explanation.";
+  main.innerHTML = `<h2 style="margin-bottom:6px">Glossary</h2><p class="small muted">${intro}</p>
+    <input class="search" id="gq" placeholder="${two ? `Search in ${esc(langName(mat))} or English…` : "Search terms…"}">
+    <table class="gl"><thead><tr><th>${two ? esc(nativeName(mat)) : "Term"}</th>${two ? "<th>English</th>" : ""}<th>Note</th></tr></thead><tbody>${rows.map(r =>
+      `<tr data-s="${esc(norm(r.sr + " " + r.en + " " + r.note))}"><td>${r.id ? `<a href="#/${S.setId}/learn/${r.id}">${esc(r.sr)}</a>` : esc(r.sr)}</td>${two ? `<td>${esc(r.en)}</td>` : ""}<td class="small">${md(r.note).replace(/^<p>|<\/p>$/g, "")}</td></tr>`).join("")}</tbody></table>`;
   $("#gq").addEventListener("input", e => { const q = norm(e.target.value); $$("tbody tr").forEach(tr => tr.hidden = !!q && !tr.dataset.s.includes(q)); });
   $("#gq").focus({ preventScroll: true });
 }
