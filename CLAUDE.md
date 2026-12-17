@@ -36,14 +36,13 @@ User-facing docs: `README.md` (modes, files) and `HOW-TO-ASK.md` (request templa
 
 ## When you change a feature — keep the skill in sync
 The study-set generator is the Claude skill **theory-study-sets**; `theory-study-sets.skill` here is its zip
-(top folder `theory-study-sets/` with `SKILL.md`, `references/set-format.md`, `scripts/`, `assets/app/`).
+(top folder `theory-study-sets/` with `SKILL.md`, `NOTICE.md`, `references/`, `scripts/`). It does **not** contain
+the app: the app lives only in this repo, and the skill points new users to the GitHub repo.
 Rebuild the `.skill` **only when something the skill itself reads changes**: the set format (new/changed fields),
-`tools/validate_set.py`, or the skill's own text (`SKILL.md`, `references/`, `scripts/`). App-only changes (UI, views,
-CSS, `app.py` without a format change) need no rebuild: the skill reads the app from the user's folder, and
-`assets/app/` is only an offline fallback install. It catches up at the next rebuild. When a rebuild is due:
+`tools/validate_set.py`, or the skill's own text. App-only changes (UI, views, CSS, `app.py` without a format
+change) never need a rebuild. When a rebuild is due:
 1. Unzip the `.skill` to a temp folder.
-2. Copy every app file that differs from `assets/app/` (same paths; this also brings in earlier app-only changes), copy `tools/validate_set.py` to both
-   `assets/app/tools/` and `scripts/`.
+2. Copy `tools/validate_set.py` to `scripts/validate_set.py` (they must stay identical).
 3. If the set format changed: document the new field in `references/set-format.md` and update the
    "Done so far" line in `SKILL.md`.
 4. Re-zip with `theory-study-sets/` as the top folder and replace `theory-study-sets.skill` here.
