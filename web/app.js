@@ -67,12 +67,11 @@ function plain(s) { return String(s ?? "").replace(/\$+/g, "").replace(/\\(?:mat
 
 /* ---------- set kind & languages ---------- */
 // languages: material = terms/definitions/questions (source or exam language); explanations = explanation text.
-// Legacy sets used "questions" instead of "material". Sets without `languages`: English, unless they carry *_en
-// translations (the first sets were Serbian with English fields, so those keep "sr").
+// Translations of material fields into the explanation language live in *_tr fields (term_tr, q_tr, title_tr, …).
+// Legacy sets used "questions" instead of "material". Sets without `languages` are English.
 function setLangs(d = S.set) {
   const l = d?.languages || {};
-  if (d && d._matGuess == null) d._matGuess = /"(?:term|q|title)_en"\s*:/.test(JSON.stringify(d.concepts?.slice(0, 20) || []) + JSON.stringify(d.questions?.slice(0, 20) || [])) ? "sr" : "en";
-  return { mat: l.material || l.questions || d?._matGuess || "en", exp: l.explanations || "en" };
+  return { mat: l.material || l.questions || "en", exp: l.explanations || "en" };
 }
 // type: "university" (exam prep) or "self-study"; legacy sets without it are inferred
 function setType(d = S.set) {
@@ -83,23 +82,24 @@ const UNI = () => setType() === "university";
 const LBL = () => UNI()
   ? { key: "Remember for the test", trap: "Exam trap", note: "Source is unclear here" }
   : { key: "Key points", trap: "Common mistake", note: "Note" };
-// the language switch exists only when material and explanations differ (translations live in *_en fields)
-function hasSwitch() { const { mat, exp } = setLangs(); return !!S.set && mat !== exp && exp === "en"; }
-/* language mode: "both" (material + English line), "sr" (material only), "en" (English) */
+// the language switch exists only when material and explanations differ
+function hasSwitch() { const { mat, exp } = setLangs(); return !!S.set && mat !== exp; }
+/* language mode: "both" (material + translation line), "mat" (material only), "tr" (translation = explanation language).
+   Old progress files stored "sr" / "en" (and before that showEn: false); openSet() maps them. */
 function L() {
-  if (!hasSwitch()) return setLangs().mat === "en" ? "en" : "sr";
+  if (!hasSwitch()) return "mat";
   const st = settings();
-  return st.lang || (st.showEn === false ? "sr" : "both");
+  return { sr: "mat", en: "tr" }[st.lang] || st.lang || (st.showEn === false ? "mat" : "both");
 }
-const EN = () => L() === "en";
-// show the small translation lines (English term under the original, chapter title_en, …)? Not in "original only"
-// mode, which is for practising like the real test. Sets without a switch keep the old behaviour (shown unless English).
-const showTr = () => hasSwitch() ? L() === "both" : !EN();
-function trf(o, f) { return EN() && o[f + "_en"] != null && o[f + "_en"] !== "" ? o[f + "_en"] : o[f]; }
-function T(c) { return EN() ? (c.term_en || c.term) : c.term; }          // concept name in current language
-function chT(ch) { return EN() ? (ch?.title_en || ch?.title || "") : (ch?.title || ""); }
+const TR = () => L() === "tr";
+// show the small translation lines (translated term under the original, chapter title_tr, …)? Not in "material only"
+// mode, which is for practising like the real test. Sets without a switch have no *_tr fields to show.
+const showTr = () => L() === "both" || !hasSwitch();
+function trf(o, f) { return TR() && o[f + "_tr"] != null && o[f + "_tr"] !== "" ? o[f + "_tr"] : o[f]; }
+function T(c) { return TR() ? (c.term_tr || c.term) : c.term; }          // concept name in current language
+function chT(ch) { return TR() ? (ch?.title_tr || ch?.title || "") : (ch?.title || ""); }
 // optional chapter sections ("Backend", "Tests", …): chapters with the same `section` are grouped, in first-appearance order
-function secT(ch) { return EN() ? (ch?.section_en || ch?.section || "") : (ch?.section || ""); }
+function secT(ch) { return TR() ? (ch?.section_tr || ch?.section || "") : (ch?.section || ""); }
 function sectionsOf(set) {
   if (!set.chapters.some(ch => ch.section)) return [];
   const out = [];
@@ -118,8 +118,8 @@ function nativeName(code) {
   try { const n = new Intl.DisplayNames([loc], { type: "language" }).of(code); return n ? n[0].toLocaleUpperCase(loc) + n.slice(1) : code.toUpperCase(); }
   catch (e) { return code.toUpperCase(); }
 }
-// True/False in the material language: the set's own `tf_words` pair wins, then this table (by primary language code),
-// then English. Missing languages: add them here or give the set "tf_words": ["…", "…"].
+// True/False words: the set's own pair wins (`tf_words` in the material language, `tf_words_tr` in the explanation
+// language), then this table (by primary language code), then English. Missing languages: add them here or give the set the pair.
 const TF_WORDS = {
   en: ["True", "False"], sr: ["Tačno", "Netačno"], hr: ["Točno", "Netočno"], bs: ["Tačno", "Netačno"], sl: ["Pravilno", "Napačno"],
   mk: ["Точно", "Неточно"], bg: ["Вярно", "Невярно"], ru: ["Верно", "Неверно"], uk: ["Правильно", "Неправильно"],
@@ -129,14 +129,14 @@ const TF_WORDS = {
   fi: ["Tosi", "Epätosi"], el: ["Σωστό", "Λάθος"], tr: ["Doğru", "Yanlış"], sq: ["E vërtetë", "E gabuar"],
 };
 function TF(v) {
-  const own = Array.isArray(S.set?.tf_words) && S.set.tf_words.length === 2 ? S.set.tf_words : null;
-  const en = v ? "True" : "False", m = (own || TF_WORDS[setLangs().mat.split("-")[0]] || TF_WORDS.en)[v ? 0 : 1];
-  return L() === "en" ? en : L() === "sr" || m === en ? m : `${m} / ${en}`;
+  const pair = (k, code) => Array.isArray(S.set?.[k]) && S.set[k].length === 2 ? S.set[k] : TF_WORDS[code.split("-")[0]] || TF_WORDS.en;
+  const { mat, exp } = setLangs(), m = pair("tf_words", mat)[v ? 0 : 1], t = pair("tf_words_tr", exp)[v ? 0 : 1];
+  return L() === "tr" ? t : L() === "mat" || m === t ? m : `${m} / ${t}`;
 }
 // localized view of a concept
 function cv(c) {
-  if (!EN()) return showTr() ? c : { ...c, term_en: null };
-  const o = { ...c, term: T(c), term_en: null };
+  if (!TR()) return showTr() ? c : { ...c, term_tr: null };
+  const o = { ...c, term: T(c), term_tr: null };
   for (const f of ["definition", "explanation", "formula", "steps", "key_points", "example", "pitfall", "ambiguity"]) o[f] = trf(c, f);
   o.figures = (c.figures || []).map(f => ({ ...f, caption: trf(f, "caption") }));
   o.confused_with = (c.confused_with || []).map(v => ({ ...v, difference: trf(v, "difference") }));
@@ -145,12 +145,12 @@ function cv(c) {
 // localized view of a question (accepted short answers always include both languages)
 function qv(q) {
   const o = { ...q };
-  if (q.type === "short") o.answer = [...(q.answer || []), ...(q.answer_en || [])];
-  if (EN()) {
-    o.q = q.q_en || q.q; o.q_en = null;
-    if (q.options_en) o.options = q.options_en;
+  if (q.type === "short") o.answer = [...(q.answer || []), ...(q.answer_tr || [])];
+  if (TR()) {
+    o.q = q.q_tr || q.q; o.q_tr = null;
+    if (q.options_tr) o.options = q.options_tr;
     o.explanation = trf(q, "explanation");
-  } else if (!showTr()) o.q_en = null;
+  } else if (!showTr()) o.q_tr = null;
   return o;
 }
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
@@ -292,6 +292,8 @@ async function openSet(id) {
   if (!r.ok) { main.innerHTML = `<div class="panel"><h2>Could not load set “${esc(id)}”</h2><p>${esc(data.error)}</p></div>`; return false; }
   S.set = data; S.setId = id;
   S.prog = await (await fetch(`/api/progress/${id}`)).json();
+  const st = S.prog?.settings;   // old language modes: "sr" (material only) / "en" (translation), or showEn: false
+  if (st && (st.lang === "sr" || st.lang === "en" || (!st.lang && st.showEn === false))) { st.lang = st.lang === "en" ? "tr" : "mat"; delete st.showEn; }
   S.byId = {}; S.qByConcept = {};
   data.concepts.forEach((c, i) => { c._i = i; S.byId[c.id] = c; });
   data.questions.forEach(q => (S.qByConcept[q.concept] || (S.qByConcept[q.concept] = [])).push(q));
@@ -310,7 +312,7 @@ async function route() {
   }
   if (!(await openSet(setId))) return;
   $("#tabs").hidden = false;
-  $("#setTitle").textContent = EN() ? (S.set.title_en || S.set.title) : S.set.title;
+  $("#setTitle").textContent = TR() ? (S.set.title_tr || S.set.title) : S.set.title;
   syncLang();
   $$("#tabs a").forEach(a => { a.href = `#/${setId}/${a.dataset.v}`; a.classList.toggle("on", a.dataset.v === view); });
   ({ learn: viewLearn, map: viewMap, quiz: viewQuiz, cards: viewCards, duel: viewDuel, glossary: viewGlossary }[view] || viewLearn)(arg);
@@ -322,8 +324,8 @@ function syncLang() {
   const fixed = !hasSwitch();
   sel.hidden = fixed;
   if (!fixed) {
-    const M = setLangs().mat.toUpperCase();
-    sel.options[0].textContent = `${M} + EN`; sel.options[1].textContent = `${M} only`; sel.options[2].textContent = "English";
+    const { mat, exp } = setLangs(), M = mat.toUpperCase();
+    sel.options[0].textContent = `${M} + ${exp.toUpperCase()}`; sel.options[1].textContent = `${M} only`; sel.options[2].textContent = nativeName(exp);
     sel.value = L();
   }
 }
@@ -390,7 +392,7 @@ function viewLearn(conceptId) {
   const chBlock = ch => {
     const cs = set.concepts.filter(c => c.chapter === ch.id);
     return `<div class="ch" data-ch="${ch.id}">${esc(chT(ch))}</div>` + cs.map(c =>
-      `<a class="c${c.id === cur.id ? " on" : ""}" href="#/${S.setId}/learn/${c.id}" data-ch="${ch.id}" data-s="${esc(norm([c.term, c.term_en, ...(c.aliases || [])].filter(Boolean).join(" ")))}"><span class="dot${isRead(c.id) ? " read" : ""}"></span><span>${mdi(T(c))}</span></a>`).join("");
+      `<a class="c${c.id === cur.id ? " on" : ""}" href="#/${S.setId}/learn/${c.id}" data-ch="${ch.id}" data-s="${esc(norm([c.term, c.term_tr, ...(c.aliases || [])].filter(Boolean).join(" ")))}"><span class="dot${isRead(c.id) ? " read" : ""}"></span><span>${mdi(T(c))}</span></a>`).join("");
   };
   const secs = sectionsOf(set);
   const closed = new Set(settings().closedSections || []);
@@ -432,8 +434,8 @@ function renderConcept(c0) {
   const usedBy = list.filter(x => (x.depends_on || []).includes(c.id));
   const el = $("#cview");
   el.innerHTML = `<div class="panel concept">
-    <div class="small muted">${esc(chT(ch))}${showTr() && ch?.title_en ? ` · <span class="en-term">${esc(ch.title_en)}</span>` : ""}</div>
-    <div class="terms"><h1>${mdi(c.term)}</h1>${c.term_en ? `<span class="en-term">${mdi(c.term_en)}</span>` : ""}</div>
+    <div class="small muted">${esc(chT(ch))}${showTr() && ch?.title_tr ? ` · <span class="en-term">${esc(ch.title_tr)}</span>` : ""}</div>
+    <div class="terms"><h1>${mdi(c.term)}</h1>${c.term_tr ? `<span class="en-term">${mdi(c.term_tr)}</span>` : ""}</div>
     <div class="def">${md(c.definition)}</div>
     ${md(c.explanation)}
     ${c.formula ? `<h3>Formula</h3>${/\$/.test(c.formula) ? `<div class="formula">${md(c.formula)}</div>` : `<pre>${esc(c.formula)}</pre>`}` : ""}
@@ -473,7 +475,7 @@ function questionEl(q0, opts = {}) {
   el.className = "q";
   el.innerHTML = `<div class="meta"><span class="tag">${TYPE_LABEL[q.type] || q.type}</span>${q.difficulty ? `<span class="tag">${"★".repeat(q.difficulty)}</span>` : ""}${opts.number ? `<span class="tag">#${opts.number}</span>` : ""}</div>
     <div class="prompt">${md(q.q).replace(/^<p>|<\/p>$/g, "")}</div>
-    ${q.q_en ? `<div class="prompt-en">${mdi(q.q_en)}</div>` : ""}
+    ${q.q_tr ? `<div class="prompt-en">${mdi(q.q_tr)}</div>` : ""}
     <div class="body"></div><div class="fb"></div>`;
   const body = $(".body", el), fb = $(".fb", el);
   let done = false;
@@ -519,7 +521,7 @@ function questionEl(q0, opts = {}) {
     }
     el._keys = k => { const b = btns[k]; if (b && !b.disabled) b.click(); };
   } else if (q.type === "tf") {
-    body.innerHTML = `<div class="opts" style="grid-template-columns:1fr 1fr"><button class="opt" data-v="true"><span class="k">T</span>${TF(true)}</button><button class="opt" data-v="false"><span class="k">${EN() ? "F" : "N"}</span>${TF(false)}</button></div>`;
+    body.innerHTML = `<div class="opts" style="grid-template-columns:1fr 1fr"><button class="opt" data-v="true"><span class="k">T</span>${TF(true)}</button><button class="opt" data-v="false"><span class="k">${esc(TF(false).trim()[0]?.toUpperCase() || "F")}</span>${TF(false)}</button></div>`;
     const btns = $$(".opt", body);
     btns.forEach(b => b.onclick = () => {
       const v = b.dataset.v === "true", ok = v === q.answer;
@@ -751,7 +753,7 @@ function viewCards() {
       ${items.length ? `<ul class="boxitems">${items.map(x => {
         const c = P().cards?.[x.key];
         const stats = c ? `<span class="muted small">✓${c.right} ✗${c.wrong} · ${when(c.due)}</span>` : "";
-        if (x.kind === "concept") return `<li><a href="#/${S.setId}/learn/${x.c.id}">${mdi(T(x.c))}</a> ${showTr() && x.c.term_en ? `<span class="small" style="color:var(--purple)">${mdi(x.c.term_en)}</span>` : ""} ${stats}</li>`;
+        if (x.kind === "concept") return `<li><a href="#/${S.setId}/learn/${x.c.id}">${mdi(T(x.c))}</a> ${showTr() && x.c.term_tr ? `<span class="small" style="color:var(--purple)">${mdi(x.c.term_tr)}</span>` : ""} ${stats}</li>`;
         const q = qv(x.q), ans = q.type === "mcq" ? mdi(q.options[q.answer]) : q.type === "multi" ? q.answer.map(k => mdi(q.options[k])).join(" · ") : q.type === "tf" ? TF(q.answer) : q.answer.map(esc).join(" · ");
         return `<li><details><summary>${md(q.q).replace(/^<p>|<\/p>$/g, "")} ${stats}</summary><div class="small" style="margin:6px 0 4px"><b>${ans}</b> — ${md(q.explanation).replace(/^<p>|<\/p>$/g, "")}</div></details></li>`;
       }).join("")}</ul>` : `<p class="muted" style="margin-top:10px">Empty.</p>`}</div>`;
@@ -782,11 +784,11 @@ function viewCards() {
     let front, back;
     if (x.kind === "concept") {
       const c = cv(x.c);
-      front = `<div class="small muted">Explain in your own words</div><div class="front">${mdi(c.term)}</div>${c.term_en ? `<div class="en-term" style="color:var(--purple)">${mdi(c.term_en)}</div>` : ""}`;
+      front = `<div class="small muted">Explain in your own words</div><div class="front">${mdi(c.term)}</div>${c.term_tr ? `<div class="en-term" style="color:var(--purple)">${mdi(c.term_tr)}</div>` : ""}`;
       back = `<div class="def">${md(c.definition)}</div>${c.key_points?.length ? `<ul>${c.key_points.map(k => `<li>${md(k).replace(/^<p>|<\/p>$/g, "")}</li>`).join("")}</ul>` : ""}<a href="#/${S.setId}/learn/${c.id}" class="small">Open full concept</a>`;
     } else {
       const q = qv(x.q);
-      front = `<div class="front">${mdi(q.q)}</div>${q.q_en ? `<div class="prompt-en" style="color:var(--purple);font-style:italic">${mdi(q.q_en)}</div>` : ""}`;
+      front = `<div class="front">${mdi(q.q)}</div>${q.q_tr ? `<div class="prompt-en" style="color:var(--purple);font-style:italic">${mdi(q.q_tr)}</div>` : ""}`;
       const ans = q.type === "mcq" ? mdi(q.options[q.answer]) : q.type === "multi" ? q.answer.map(i => mdi(q.options[i])).join("<br>") : q.type === "tf" ? TF(q.answer) : q.answer.map(esc).join(" · ");
       back = `<p style="font-size:1.1rem"><b>${ans}</b></p>${md(q.explanation)}`;
     }
@@ -809,7 +811,7 @@ function viewCards() {
 /* ---------- duel: which of two easily-confused concepts does a statement describe? ---------- */
 function maskTerms(text, ...concepts) {
   let t = text;
-  for (const c of concepts) for (const term of [c.term, c.term_en, ...(c.aliases || [])].filter(Boolean)) {
+  for (const c of concepts) for (const term of [c.term, c.term_tr, ...(c.aliases || [])].filter(Boolean)) {
     const re = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
     t = t.replace(re, "▢▢▢");
   }
@@ -862,16 +864,16 @@ function viewDuel() {
 /* ---------- glossary ---------- */
 function viewGlossary() {
   const rows = [
-    ...(S.set.glossary || []).map(g => ({ sr: g.sr, en: g.en, note: g.note || "" })),
-    ...S.set.concepts.map(c => ({ sr: c.term, en: c.term_en || "", note: c.definition, id: c.id })),
-  ].sort((a, b) => a.sr.localeCompare(b.sr, setLangs().mat));
-  // glossary entries keep the field names sr/en for any language: sr = material language, en = English
-  const mat = setLangs().mat, two = mat !== "en";
-  const intro = two ? `${esc(langName(mat))} ↔ English. Concept terms link to their explanation.` : "Terms of this set. Concept terms link to their explanation.";
+    ...(S.set.glossary || []).map(g => ({ term: g.term || "", tr: g.tr || "", note: g.note || "" })),
+    ...S.set.concepts.map(c => ({ term: c.term, tr: c.term_tr || "", note: c.definition, id: c.id })),
+  ].sort((a, b) => a.term.localeCompare(b.term, setLangs().mat));
+  // glossary entries: term = material language, tr = explanation language
+  const { mat, exp } = setLangs(), two = mat !== exp;
+  const intro = two ? `${esc(langName(mat))} ↔ ${esc(langName(exp))}. Concept terms link to their explanation.` : "Terms of this set. Concept terms link to their explanation.";
   main.innerHTML = `<h2 style="margin-bottom:6px">Glossary</h2><p class="small muted">${intro}</p>
-    <input class="search" id="gq" placeholder="${two ? `Search in ${esc(langName(mat))} or English…` : "Search terms…"}">
-    <table class="gl"><thead><tr><th>${two ? esc(nativeName(mat)) : "Term"}</th>${two ? "<th>English</th>" : ""}<th>Note</th></tr></thead><tbody>${rows.map(r =>
-      `<tr data-s="${esc(norm(r.sr + " " + r.en + " " + r.note))}"><td>${r.id ? `<a href="#/${S.setId}/learn/${r.id}">${esc(r.sr)}</a>` : esc(r.sr)}</td>${two ? `<td>${esc(r.en)}</td>` : ""}<td class="small">${md(r.note).replace(/^<p>|<\/p>$/g, "")}</td></tr>`).join("")}</tbody></table>`;
+    <input class="search" id="gq" placeholder="${two ? `Search in ${esc(langName(mat))} or ${esc(langName(exp))}…` : "Search terms…"}">
+    <table class="gl"><thead><tr><th>${two ? esc(nativeName(mat)) : "Term"}</th>${two ? `<th>${esc(nativeName(exp))}</th>` : ""}<th>Note</th></tr></thead><tbody>${rows.map(r =>
+      `<tr data-s="${esc(norm(r.term + " " + r.tr + " " + r.note))}"><td>${r.id ? `<a href="#/${S.setId}/learn/${r.id}">${esc(r.term)}</a>` : esc(r.term)}</td>${two ? `<td>${esc(r.tr)}</td>` : ""}<td class="small">${md(r.note).replace(/^<p>|<\/p>$/g, "")}</td></tr>`).join("")}</tbody></table>`;
   $("#gq").addEventListener("input", e => { const q = norm(e.target.value); $$("tbody tr").forEach(tr => tr.hidden = !!q && !tr.dataset.s.includes(q)); });
   $("#gq").focus({ preventScroll: true });
 }
@@ -917,7 +919,7 @@ function viewMap() {
       <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" opacity=".5"/></marker></defs>
       ${edges.map(([a, b]) => { const p = pos[a], q = pos[b]; const x1 = p.x + W, y1 = p.y + H / 2, x2 = q.x, y2 = q.y + H / 2, mx = (x1 + x2) / 2;
         return `<path class="edge" data-a="${a}" data-b="${b}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 2},${y2}" marker-end="url(#ah)"/>`; }).join("")}
-      ${nodes.map(c => { const p = pos[c.id]; return `<g class="node${isRead(c.id) ? " read" : ""}${ghosts.has(c.id) ? " ghost" : ""}" data-id="${c.id}" transform="translate(${p.x},${p.y})"><title>${esc(plain(T(c)))}${showTr() && c.term_en ? " — " + esc(plain(c.term_en)) : ""}\n${esc(plain(trf(c, "definition")))}</title><rect width="${W}" height="${H}" rx="8"/><text x="10" y="${H / 2 + 4}">${esc(trunc(plain(T(c))))}</text></g>`; }).join("")}
+      ${nodes.map(c => { const p = pos[c.id]; return `<g class="node${isRead(c.id) ? " read" : ""}${ghosts.has(c.id) ? " ghost" : ""}" data-id="${c.id}" transform="translate(${p.x},${p.y})"><title>${esc(plain(T(c)))}${showTr() && c.term_tr ? " — " + esc(plain(c.term_tr)) : ""}\n${esc(plain(trf(c, "definition")))}</title><rect width="${W}" height="${H}" rx="8"/><text x="10" y="${H / 2 + 4}">${esc(trunc(plain(T(c))))}</text></g>`; }).join("")}
     </svg>`;
     $$("#mw .node").forEach(g => {
       g.onclick = () => location.hash = `#/${S.setId}/learn/${g.dataset.id}`;

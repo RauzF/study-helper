@@ -22,13 +22,13 @@ Stop it with Ctrl+C in the console window.
 | Quiz | Practice (instant feedback) or **Exam sprint** (timed, feedback at the end). Weakest questions first. Keys: 1–4 / A–D, Enter = next. |
 | Flashcards | Concepts ("explain in your own words") and questions, Leitner boxes (spaced repetition). Click a box to see its cards or study only that box. Space = flip, 1/2/3 = grade. |
 | Duel | Easily-confused concept pairs: which one does this statement describe? |
-| Glossary | Material language ↔ English, searchable. |
+| Glossary | Material language ↔ explanation language, searchable. |
 
 **Two kinds of sets** (tag on the home page):
 - *university* — exam prep: exam countdown, "Exam sprint" (exam length), boxes "Remember for the test" / "Exam trap" / "Source is unclear here".
 - *self-study* — learning on your own: no exam framing, "Timed challenge" (you choose the minutes), boxes "Key points" / "Common mistake" / "Note".
 
-**Languages**: each set has a *material* language (terms, definitions, questions) and an *explanation* language. When they differ (e.g. Serbian course explained in English) the top bar shows a switch: *SR + EN* (Serbian question with the English line under it), *SR only* (like the real test: no English lines anywhere), *English* (uses the set's English fields; text without an English version stays as it is). When they're the same there's no switch.
+**Languages**: each set has a *material* language (terms, definitions, questions) and an *explanation* language. Any two languages work (e.g. a German course explained in French). When they differ, the top bar shows a switch: *DE + FR* (the German question with the French line under it), *DE only* (like the real test: no translation lines anywhere), *Français* (uses the set's translation fields, `*_tr`; text without a translation stays as it is). When they're the same there's no switch. Sets made before translations became language-neutral used `*_en` fields; convert them once with `python tools/migrate_lang_fields.py sets/<id>/set.json` (keeps a `.bak`).
 
 **Math**: sets can contain LaTeX formulas (`$...$` inline, `$$...$$` on their own line), rendered offline with the bundled KaTeX (`web/vendor/katex`). The `demo-math-en` set shows it — delete `sets/demo-math-en` if you don't need it.
 Short answers are checked leniently (no diacritics needed, small typos OK); if the checker is wrong, press "I was right".
@@ -41,6 +41,7 @@ web/                       the interface (index.html, app.js, style.css)
 sets/<set-id>/set.json     one study set  (+ sets/<set-id>/img/ for figures)
 progress/<set-id>.json     your progress (created automatically)
 tools/validate_set.py      checks a set:  python tools/validate_set.py sets/<id>/set.json
+tools/migrate_lang_fields.py  renames old *_en translation fields to *_tr (one-time, per set)
 theory-study-sets.skill    Claude skill that generates study sets (a zip; save it as a skill in Claude)
 ```
 

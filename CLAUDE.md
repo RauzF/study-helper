@@ -31,7 +31,7 @@ User-facing docs: `README.md` (modes, files) and `HOW-TO-ASK.md` (request templa
 - Global state `S` (current set, progress `P()`, lookup maps). Routing is hash-based: `#/<setId>/<view>/<arg>`; `route()` re-renders.
 - Helpers: `$`/`$$` (query), `esc` (HTML escape — use for every set string), `md`/`mdi` (markdown-lite + KaTeX),
   `T(c)`, `chT(ch)`, `secT(ch)` (language-aware names), `saveProgress()` (debounced POST).
-- Set language switch: material vs explanation language; English mode uses `*_en` fields with fallback to the original.
+- Set language switch: material vs explanation language (any two codes); translation mode uses `*_tr` fields with fallback to the original. Modes `both` / `mat` / `tr` (`TR()`, `showTr()`, `trf()`).
 - Literal `$` in set text must be `\$` (math delimiter).
 
 ## When you change a feature — keep the skill in sync

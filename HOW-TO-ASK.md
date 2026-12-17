@@ -32,9 +32,9 @@ can use the new feature.
 > Make a self-study set for my Study Helper app on [course / topic]. Here is the course outline: [paste unit + lesson
 > names]. [Or: transcripts attached.] [Math-heavy: yes/no.]
 
-### English mode for an existing non-English set
-> In my Study Helper app, add English fields (definition_en, options_en, …) to the set `[set-id]` so English mode is
-> complete.
+### Translation mode for an existing set
+> In my Study Helper app, add translation fields (`*_tr`: definition_tr, options_tr, …, in the set's explanation
+> language) to the set `[set-id]` so the translation mode is complete.
 
 ### Add to / fix an existing set
 > In my Study Helper app, the set `[set-id]` (in sets/): add pages [X–Y] from the attached PDF / more questions on
@@ -44,7 +44,7 @@ can use the new feature.
 > In my Study Helper app, [describe the feature or bug]. Keep it standard-library Python + plain JS, no installs.
 
 ## Useful facts to mention if relevant
-- Exam language and how much English you want (e.g. English explanations, original-language terms and questions with
-  an English translation).
+- Exam language and the language you want explanations in, and how much translation you want (e.g. French
+  explanations, original-language terms and questions with a French translation).
 - Whether the professor grades by exact wording or by steps from specific PDFs.
 - Scanned PDF, Word or PowerPoint sources (these are handled differently from text PDFs).

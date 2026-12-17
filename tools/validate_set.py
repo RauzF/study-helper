@@ -6,6 +6,7 @@ Exit code 0 = valid (warnings may still be printed), 1 = errors.
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 ID = re.compile(r"^[a-z0-9][a-z0-9_\-]*$")
@@ -36,9 +37,38 @@ def validate(path):
     langs = data.get("languages") or {}
     if not (langs.get("material") or langs.get("questions")) or not langs.get("explanations"):
         warn("languages should have 'material' and 'explanations' (language codes, e.g. de/en or en/en)")
-    tf = data.get("tf_words")
-    if tf is not None and not (isinstance(tf, list) and len(tf) == 2 and all(isinstance(w, str) and w.strip() for w in tf)):
-        err("tf_words must be a list of two non-empty strings: [\"<true>\", \"<false>\"]")
+    for k in ("tf_words", "tf_words_tr"):
+        tf = data.get(k)
+        if tf is not None and not (isinstance(tf, list) and len(tf) == 2 and all(isinstance(w, str) and w.strip() for w in tf)):
+            err(f"{k} must be a list of two non-empty strings: [\"<true>\", \"<false>\"]")
+
+    # old field names (before translations became language-neutral): *_en keys, glossary sr/en
+    old = Counter()
+    def find_old(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if isinstance(k, str) and k.endswith("_en") and len(k) > 3:
+                    old[k] += 1
+                find_old(v)
+        elif isinstance(o, list):
+            for v in o:
+                find_old(v)
+    find_old(data)
+    for g in data.get("glossary") or []:
+        if isinstance(g, dict) and ("sr" in g or "en" in g):
+            old["glossary sr/en"] += 1
+    if old:
+        err("old field name(s) " + ", ".join(f"{k} x{n}" for k, n in sorted(old.items()))
+            + " - run: python tools/migrate_lang_fields.py <set.json>")
+    mat = langs.get("material") or langs.get("questions")
+    if mat and langs.get("explanations") and mat != langs.get("explanations"):
+        has_tr = any(c.get("term_tr") for c in data["concepts"]) or any(q.get("q_tr") for q in data["questions"])
+        if not has_tr:
+            warn(f"material ({mat}) and explanations ({langs.get('explanations')}) differ, but no concept has term_tr "
+                 "and no question has q_tr: the language switch would show nothing new")
+    for i, g in enumerate(data.get("glossary") or []):
+        if isinstance(g, dict) and not ("sr" in g or "en" in g) and not (isinstance(g.get("term"), str) and g["term"].strip()):
+            err(f"glossary[{i}]: needs a 'term'")
 
     chapters = {}
     for i, ch in enumerate(data["chapters"]):
@@ -50,7 +80,7 @@ def validate(path):
         if not ch.get("title"):
             err(f"chapter {cid} has no title")
         chapters[cid] = ch
-        for k in ("section", "section_en"):
+        for k in ("section", "section_tr"):
             if k in ch and (not isinstance(ch[k], str) or not ch[k].strip()):
                 err(f"chapter {cid}: '{k}' must be a non-empty string")
 
@@ -166,18 +196,18 @@ def validate(path):
         if t == "order" and ans is not None:
             warn(f"{where}: order questions list options in the correct order; 'answer' is ignored")
 
-    # English-mode fields must line up with the originals
+    # translation fields (*_tr, in the explanation language) must line up with the originals
     for q in data["questions"]:
         where = f"question {q.get('id')}"
-        if "options_en" in q:
-            if not isinstance(q["options_en"], list) or len(q["options_en"]) != len(q.get("options") or []):
-                err(f"{where}: options_en must have the same length/order as options")
-        if "answer_en" in q and not (isinstance(q["answer_en"], list) and all(isinstance(a, str) for a in q["answer_en"])):
-            err(f"{where}: answer_en must be a list of strings")
+        if "options_tr" in q:
+            if not isinstance(q["options_tr"], list) or len(q["options_tr"]) != len(q.get("options") or []):
+                err(f"{where}: options_tr must have the same length/order as options")
+        if "answer_tr" in q and not (isinstance(q["answer_tr"], list) and all(isinstance(a, str) for a in q["answer_tr"])):
+            err(f"{where}: answer_tr must be a list of strings")
     for c in data["concepts"]:
         for f in ("steps", "key_points"):
-            if f + "_en" in c and not isinstance(c[f + "_en"], list):
-                err(f"concept {c.get('id')}: {f}_en must be a list")
+            if f + "_tr" in c and not isinstance(c[f + "_tr"], list):
+                err(f"concept {c.get('id')}: {f}_tr must be a list")
 
     # LaTeX checks: unbalanced $ and backslashes eaten by JSON ("\frac" written as "\f"+"rac" etc.)
     bad_ctrl = re.compile("[\x08\x0c\t\r]")
@@ -222,7 +252,6 @@ def main():
         print("ERROR:", e)
     try:
         data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-        from collections import Counter
         types = Counter(q.get("type") for q in data.get("questions", []))
         print(f"\n{len(data.get('chapters', []))} chapters, {len(data.get('concepts', []))} concepts, "
               f"{len(data.get('questions', []))} questions {dict(types)}, {len(data.get('glossary', []))} glossary entries")
