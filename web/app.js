@@ -1196,15 +1196,27 @@ function learningOrder(ids) {
 
 /* ---------- concept map (layered by dependencies) ----------
    URL: #/<set>/map/<chapterId|all>/<conceptId?>. Picking a chapter or a concept only replaces the URL (no new history
-   entry); without a chapter in the URL the last one picked (settings.mapChapter) is used, else the first chapter.
-   A selected concept opens the prerequisite graph below the map. */
+   entry); without a chapter in the URL (the Map tab) the last chapter and concept shown are used
+   (settings.mapChapter / mapConcept), else the first chapter. A selected concept opens the prerequisite graph below the map. */
 function viewMap(arg, rest, snap) {
   const set = S.set;
   const toCh = v => v === "all" ? "" : S.chapters[v] ? v : null;
   let chId = toCh(arg), sel = S.byId[rest[0]] ? rest[0] : null;
   const url = () => `#/${S.setId}/map/${chId || "all"}${sel ? "/" + encodeURIComponent(sel) : ""}`;
-  if (chId == null) chId = toCh(settings().mapChapter) ?? (set.chapters[0]?.id || "");
+  if (chId == null) {
+    chId = toCh(settings().mapChapter) ?? (set.chapters[0]?.id || "");
+    if (S.byId[settings().mapConcept]) sel = settings().mapConcept;
+  }
   if (location.hash !== url()) replaceHash(url());
+  // what the map shows now is what the Map tab reopens next time
+  const remember = () => {
+    const st = P().settings || (P().settings = {}), ch = chId || "all";
+    if (st.mapChapter === ch && st.mapConcept === (sel || undefined)) return;
+    st.mapChapter = ch;
+    if (sel) st.mapConcept = sel; else delete st.mapConcept;
+    saveProgress();
+  };
+  remember();
   const chNo = Object.fromEntries(set.chapters.map((c, i) => [c.id, i + 1]));
   main.innerHTML = `<div class="row viewhead" style="margin-bottom:4px"><h2 style="margin:0">Concept map</h2><span class="spacer"></span>
     <select id="mch" class="chip" style="padding:6px 10px"><option value="">All chapters</option>${(() => {
@@ -1238,7 +1250,7 @@ function viewMap(arg, rest, snap) {
   // the selected node's own connections (its prerequisites and what builds on it) stay highlighted, as on hover
   const pinEdges = host => host && $$(".edge", host).forEach(e => e.classList.toggle("pin", !!sel && (e.dataset.a === sel || e.dataset.b === sel)));
   const select = (id, scroll = true) => {
-    sel = id; replaceHash(url()); markMain(); drawPre();
+    sel = id; replaceHash(url()); remember(); markMain(); drawPre();
     if (scroll && id) $("#pre").scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
   const drawPre = () => {
@@ -1305,8 +1317,7 @@ function viewMap(arg, rest, snap) {
   };
   $("#mch").onchange = e => {
     chId = e.target.value;
-    (P().settings || (P().settings = {})).mapChapter = chId || "all"; saveProgress();
-    replaceHash(url());
+    replaceHash(url()); remember();
     draw();
   };
   draw();
