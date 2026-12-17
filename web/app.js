@@ -155,6 +155,41 @@ function qv(q) {
 }
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+/* Reusable help popover: helpHTML(body) gives an ⓘ button + popover. Opens on hover and focus,
+   a click pins/unpins it, Esc or a click outside closes it. Handlers are delegated (initHelp, once). */
+function helpHTML(body, label = "How this works") {
+  return `<span class="help"><button type="button" class="help-btn" aria-label="${esc(label)}" aria-expanded="false">ⓘ</button><span class="help-pop" role="note" hidden>${body}</span></span>`;
+}
+function initHelp() {
+  const show = (h, open) => {
+    const p = h.querySelector(".help-pop");
+    p.hidden = !open;
+    h.querySelector(".help-btn").setAttribute("aria-expanded", open);
+    if (open) { // keep it inside the window on narrow screens
+      p.style.left = "0px";
+      const over = p.getBoundingClientRect().right - (document.documentElement.clientWidth - 8);
+      if (over > 0) p.style.left = -over + "px";
+    }
+    if (!open) h.dataset.pinned = "";
+  };
+  const closeAll = except => $$(".help").forEach(h => h !== except && !h.querySelector(".help-pop").hidden && show(h, false));
+  const keep = (h, to) => h.dataset.pinned === "1" || h.contains(to) || h.contains(document.activeElement);
+  document.addEventListener("mouseover", e => { const h = e.target.closest?.(".help"); if (h) { closeAll(h); show(h, true); } });
+  document.addEventListener("mouseout", e => { const h = e.target.closest?.(".help"); if (h && !keep(h, e.relatedTarget)) show(h, false); });
+  document.addEventListener("focusin", e => { const h = e.target.closest?.(".help"); if (h) { closeAll(h); show(h, true); } });
+  document.addEventListener("focusout", e => { const h = e.target.closest?.(".help"); if (h && h.dataset.pinned !== "1" && !h.contains(e.relatedTarget)) show(h, false); });
+  document.addEventListener("click", e => {
+    const btn = e.target.closest?.(".help-btn"), h = e.target.closest?.(".help");
+    if (btn) { const pin = h.dataset.pinned !== "1"; show(h, pin); h.dataset.pinned = pin ? "1" : ""; }
+    closeAll(h);
+  });
+  window.addEventListener("keydown", e => {
+    if (e.key !== "Escape") return;
+    const open = $$(".help").filter(h => !h.querySelector(".help-pop").hidden);
+    if (!open.length) return;
+    open.forEach(h => show(h, false)); e.stopPropagation();
+  }, true);
+}
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, 1800); }
 // lenient comparison form for search and short answers: lower case, no diacritics, letters/digits of ANY script kept
 const FOLD = { "đ": "dj", "ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "þ": "th", "ı": "i" };
@@ -217,6 +252,22 @@ function renderStreak() {
 }
 // Leitner boxes 0..5: 0 = new. Intervals (minutes) until the card is due again.
 const INTERVALS = [0, 5, 30, 60 * 12, 60 * 24 * 2, 60 * 24 * 5];
+// Display names for the boxes; only labels, progress still stores the box number.
+const BOXES = [
+  { name: "New", meaning: "cards you haven't studied yet" },
+  { name: "Again soon", meaning: "new to you, or you missed these last time" },
+  { name: "Learning", meaning: "you knew these 2 times in a row" },
+  { name: "Familiar", meaning: "you knew these 3 times in a row" },
+  { name: "Solid", meaning: "you knew these 4 times in a row" },
+  { name: "Mastered", meaning: "you knew these 5 times or more in a row" },
+];
+function fmtInterval(m) {
+  if (m < 60) return `${m} min`;
+  if (m < 1440) return `${+(m / 60).toFixed(1)} h`;
+  const d = +(m / 1440).toFixed(1); return `${d} day${d === 1 ? "" : "s"}`;
+}
+const boxSub = i => i ? `every ${fmtInterval(INTERVALS[i])}` : "not seen yet";
+const boxTip = i => `${BOXES[i].name} — ${BOXES[i].meaning}` + (i ? `; next review ${fmtInterval(INTERVALS[i])} after the last one` : "");
 function card(key) { const c = P().cards || (P().cards = {}); return c[key] || (c[key] = { box: 0, due: 0, right: 0, wrong: 0 }); }
 function grade(key, result) { // result: "right" | "wrong" | "hard"
   const c = card(key);
@@ -265,6 +316,7 @@ async function route() {
   ({ learn: viewLearn, map: viewMap, quiz: viewQuiz, cards: viewCards, duel: viewDuel, glossary: viewGlossary }[view] || viewLearn)(arg);
 }
 window.addEventListener("hashchange", route);
+initHelp();
 function syncLang() {
   const sel = $("#lang");
   const fixed = !hasSwitch();
@@ -655,13 +707,17 @@ function viewCards() {
     ...set.concepts.map(c => ({ key: "c:" + c.id, kind: "concept", c })),
     ...set.questions.filter(q => q.type !== "order").map(q => ({ key: q.id, kind: "q", q })),
   ];
-  const BOX_NAMES = ["new", "box 1", "box 2", "box 3", "box 4", "box 5"];
+  const BOX_NAMES = BOXES.map(b => b.name);
   let only = null; // study only this box (null = all)
-  main.innerHTML = `<div class="row viewhead"><h2 style="margin:0">Flashcards</h2><span class="spacer"></span>
+  const help = `Cards move through 6 boxes. <b>Knew it</b> moves a card one box up, and it comes back later each time
+    (${INTERVALS.slice(1).map(fmtInterval).join(" → ")}). <b>Partly</b> keeps it where it is. <b>Didn't know</b> sends it
+    back to <i>${BOX_NAMES[1]}</i>. Quiz answers move cards too.<br><br>Due cards come first, starting with the lowest box,
+    then new cards. When nothing is due you're “studying ahead”. Click a box to see its cards or study only that box.`;
+  main.innerHTML = `<div class="row viewhead"><h2 style="margin:0">Flashcards</h2>${helpHTML(help, "How flashcard boxes work")}<span class="spacer"></span>
       <label class="chip toggle"><input type="radio" name="fk" value="concept" checked> concepts</label>
       <label class="chip toggle"><input type="radio" name="fk" value="q"> questions</label>
       <label class="chip toggle"><input type="radio" name="fk" value="all"> both</label></div>
-    <div class="boxes">${BOX_NAMES.map((n, i) => `<button class="b" data-b="${i}" title="Show the cards in ${n}"><b>0</b><span class="small muted">${n}</span></button>`).join("")}</div>
+    <div class="boxes">${BOX_NAMES.map((n, i) => `<button class="b" data-b="${i}" title="${esc(boxTip(i))}"><b>0</b><span class="bn">${n}</span><span class="bs">${boxSub(i)}</span></button>`).join("")}</div>
     <div id="boxlist"></div>
     <div id="onlybar"></div>
     <div id="fc"></div>`;
@@ -709,7 +765,7 @@ function viewCards() {
     let pool = kindPool();
     if (only != null) {
       pool = pool.filter(x => boxOf(x) === only);
-      if (!pool.length) { only = null; refresh(); toast("That box is empty now"); pool = kindPool(); }
+      if (!pool.length) { toast(`${BOX_NAMES[only]} is empty now`); only = null; refresh(); pool = kindPool(); }
       else return showCard(pool[Math.floor(Math.random() * pool.length)], false);
     }
     const now = Date.now();
@@ -736,7 +792,7 @@ function viewCards() {
     }
     const c = P().cards?.[x.key];
     fc.innerHTML = `${ahead ? `<p class="small muted">Nothing due right now — studying ahead.</p>` : ""}
-      <div class="panel card" id="flip"><span class="face-label tag">${x.kind === "concept" ? "concept" : "question"}${c ? ` · box ${c.box}` : " · new"}</span>${front}<div class="back" hidden>${back}</div>
+      <div class="panel card" id="flip"><span class="face-label tag">${x.kind === "concept" ? "concept" : "question"} · ${BOX_NAMES[c?.box || 0]}</span>${front}<div class="back" hidden>${back}</div>
       <p class="small muted hint" style="margin-top:14px">Click or press Space to flip</p></div>
       <div class="grade" hidden><button class="btn bad" data-r="wrong">Didn't know (1)</button><button class="btn mid" data-r="hard">Partly (2)</button><button class="btn good" data-r="right">Knew it (3)</button></div>`;
     const flip = () => { $(".back", fc).hidden = false; $(".hint", fc).hidden = true; $(".grade", fc).hidden = false; };

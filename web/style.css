@@ -154,11 +154,20 @@ details.inq .qwrap{padding:0 20px 18px}
 .grade .btn.mid{border-color:var(--warn);color:var(--warn)}
 .grade .btn.good{border-color:var(--ok);color:var(--ok)}
 .boxes{display:flex;gap:10px;margin:0 0 20px;flex-wrap:wrap}
-.boxes .b{flex:1;min-width:70px;text-align:center;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 6px}
+.boxes .b{flex:1;min-width:96px;text-align:center;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 6px}
 .boxes .b b{display:block;font-size:1.2rem}
 .boxes .b{font:inherit;color:var(--fg);cursor:pointer}
 .boxes .b:hover{border-color:var(--accent)}
 .boxes .b.on{border:2px solid var(--accent);background:var(--accent-soft)}
+.boxes .b .bn{display:block;font-weight:600;font-size:.88rem;white-space:nowrap}
+.boxes .b .bs{display:block;font-size:.74rem;color:var(--muted);white-space:nowrap}
+/* reusable ⓘ help popover (helpHTML / initHelp in app.js) */
+.help{position:relative;display:inline-block;margin-left:8px}
+.help-btn{font:600 1rem var(--font);width:26px;height:26px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--muted);cursor:pointer;padding:0;line-height:1}
+.help-btn:hover,.help-btn[aria-expanded="true"]{border-color:var(--accent);color:var(--accent)}
+.help-pop{position:absolute;left:0;top:calc(100% + 8px);z-index:30;display:block;width:min(380px,80vw);background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.16);font-size:.88rem;font-weight:400;line-height:1.5;text-align:left}
+.help-pop::before{content:"";position:absolute;left:0;right:0;top:-10px;height:10px}
+.help-pop[hidden]{display:none}
 .boxpanel{margin-bottom:20px}
 ul.boxitems{list-style:none;padding:0;margin:14px 0 0;max-height:360px;overflow-y:auto}
 ul.boxitems li{padding:7px 4px;border-top:1px solid var(--line);margin:0}
