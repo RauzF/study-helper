@@ -22,7 +22,7 @@ body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 var(--font);di
 a{color:var(--accent);cursor:pointer}
 .wrap{max-width:1200px;margin:0 auto;padding:0 28px}
 #scroller{scroll-padding-top:28px}
-header.top{flex:none;position:relative;z-index:20;background:var(--surface);border-bottom:1px solid var(--line)}
+header.top{flex:none;position:relative;z-index:41;background:var(--surface);border-bottom:1px solid var(--line)}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding-block:12px}
 .brand{font-weight:800;font-size:1.1rem;color:var(--fg);text-decoration:none;letter-spacing:-.01em}
 .settitle{color:var(--muted);font-size:.92rem;max-width:236px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -236,7 +236,7 @@ select.chip{appearance:auto;padding:4px 8px}
 .setup .secgroup+.secgroup{margin-top:10px}
 .setup .sechead{font-weight:700;font-size:.8rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:2px 0 4px}
 /* peek drawer (openPeek in app.js): a concept over the current page, below the header */
-#peek{position:fixed;top:var(--hdr,56px);left:0;right:0;bottom:0;z-index:40}
+#peek{position:fixed;top:var(--hdr,56px);left:0;right:0;bottom:0;z-index:40} /* below header (41): its ⓘ popovers drop over the drawer */
 .peek-dim{position:absolute;inset:0;background:rgba(10,14,22,.36)}
 .peek-panel{position:absolute;top:0;right:0;bottom:0;width:min(560px,92vw);background:var(--bg);border-left:1px solid var(--line);box-shadow:-12px 0 32px rgba(0,0,0,.2);overflow-y:auto;overscroll-behavior:contain;outline:none;animation:peekin .16s ease-out}
 @keyframes peekin{from{transform:translateX(32px);opacity:.3}to{transform:none;opacity:1}}
