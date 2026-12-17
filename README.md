@@ -28,7 +28,7 @@ Stop it with Ctrl+C in the console window.
 - *university* — exam prep: exam countdown, "Exam sprint" (exam length), boxes "Remember for the test" / "Exam trap" / "Source is unclear here".
 - *self-study* — learning on your own: no exam framing, "Timed challenge" (you choose the minutes), boxes "Key points" / "Common mistake" / "Note".
 
-**Languages**: each set has a *material* language (terms, definitions, questions) and an *explanation* language. When they differ (e.g. Serbian course explained in English) the top bar shows a switch: *SR + EN* (Serbian question with the English line under it), *SR only*, *English* (uses the set's English fields; text without an English version stays as it is). When they're the same there's no switch.
+**Languages**: each set has a *material* language (terms, definitions, questions) and an *explanation* language. When they differ (e.g. Serbian course explained in English) the top bar shows a switch: *SR + EN* (Serbian question with the English line under it), *SR only* (like the real test: no English lines anywhere), *English* (uses the set's English fields; text without an English version stays as it is). When they're the same there's no switch.
 
 **Math**: sets can contain LaTeX formulas (`$...$` inline, `$$...$$` on their own line), rendered offline with the bundled KaTeX (`web/vendor/katex`). The `demo-math-en` set shows it — delete `sets/demo-math-en` if you don't need it.
 Short answers are checked leniently (no diacritics needed, small typos OK); if the checker is wrong, press "I was right".

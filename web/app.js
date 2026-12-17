@@ -92,6 +92,9 @@ function L() {
   return st.lang || (st.showEn === false ? "sr" : "both");
 }
 const EN = () => L() === "en";
+// show the small translation lines (English term under the original, chapter title_en, …)? Not in "original only"
+// mode, which is for practising like the real test. Sets without a switch keep the old behaviour (shown unless English).
+const showTr = () => hasSwitch() ? L() === "both" : !EN();
 function trf(o, f) { return EN() && o[f + "_en"] != null && o[f + "_en"] !== "" ? o[f + "_en"] : o[f]; }
 function T(c) { return EN() ? (c.term_en || c.term) : c.term; }          // concept name in current language
 function chT(ch) { return EN() ? (ch?.title_en || ch?.title || "") : (ch?.title || ""); }
@@ -132,7 +135,7 @@ function TF(v) {
 }
 // localized view of a concept
 function cv(c) {
-  if (!EN()) return c;
+  if (!EN()) return showTr() ? c : { ...c, term_en: null };
   const o = { ...c, term: T(c), term_en: null };
   for (const f of ["definition", "explanation", "formula", "steps", "key_points", "example", "pitfall", "ambiguity"]) o[f] = trf(c, f);
   o.figures = (c.figures || []).map(f => ({ ...f, caption: trf(f, "caption") }));
@@ -147,7 +150,7 @@ function qv(q) {
     o.q = q.q_en || q.q; o.q_en = null;
     if (q.options_en) o.options = q.options_en;
     o.explanation = trf(q, "explanation");
-  } else if (L() === "sr") o.q_en = null;
+  } else if (!showTr()) o.q_en = null;
   return o;
 }
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
@@ -377,7 +380,7 @@ function renderConcept(c0) {
   const usedBy = list.filter(x => (x.depends_on || []).includes(c.id));
   const el = $("#cview");
   el.innerHTML = `<div class="panel concept">
-    <div class="small muted">${esc(chT(ch))}${!EN() && ch?.title_en ? ` · <span class="en-term">${esc(ch.title_en)}</span>` : ""}</div>
+    <div class="small muted">${esc(chT(ch))}${showTr() && ch?.title_en ? ` · <span class="en-term">${esc(ch.title_en)}</span>` : ""}</div>
     <div class="terms"><h1>${mdi(c.term)}</h1>${c.term_en ? `<span class="en-term">${mdi(c.term_en)}</span>` : ""}</div>
     <div class="def">${md(c.definition)}</div>
     ${md(c.explanation)}
@@ -692,7 +695,7 @@ function viewCards() {
       ${items.length ? `<ul class="boxitems">${items.map(x => {
         const c = P().cards?.[x.key];
         const stats = c ? `<span class="muted small">✓${c.right} ✗${c.wrong} · ${when(c.due)}</span>` : "";
-        if (x.kind === "concept") return `<li><a href="#/${S.setId}/learn/${x.c.id}">${mdi(T(x.c))}</a> ${!EN() && x.c.term_en ? `<span class="small" style="color:var(--purple)">${mdi(x.c.term_en)}</span>` : ""} ${stats}</li>`;
+        if (x.kind === "concept") return `<li><a href="#/${S.setId}/learn/${x.c.id}">${mdi(T(x.c))}</a> ${showTr() && x.c.term_en ? `<span class="small" style="color:var(--purple)">${mdi(x.c.term_en)}</span>` : ""} ${stats}</li>`;
         const q = qv(x.q), ans = q.type === "mcq" ? mdi(q.options[q.answer]) : q.type === "multi" ? q.answer.map(k => mdi(q.options[k])).join(" · ") : q.type === "tf" ? TF(q.answer) : q.answer.map(esc).join(" · ");
         return `<li><details><summary>${md(q.q).replace(/^<p>|<\/p>$/g, "")} ${stats}</summary><div class="small" style="margin:6px 0 4px"><b>${ans}</b> — ${md(q.explanation).replace(/^<p>|<\/p>$/g, "")}</div></details></li>`;
       }).join("")}</ul>` : `<p class="muted" style="margin-top:10px">Empty.</p>`}</div>`;
@@ -858,7 +861,7 @@ function viewMap() {
       <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" opacity=".5"/></marker></defs>
       ${edges.map(([a, b]) => { const p = pos[a], q = pos[b]; const x1 = p.x + W, y1 = p.y + H / 2, x2 = q.x, y2 = q.y + H / 2, mx = (x1 + x2) / 2;
         return `<path class="edge" data-a="${a}" data-b="${b}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 2},${y2}" marker-end="url(#ah)"/>`; }).join("")}
-      ${nodes.map(c => { const p = pos[c.id]; return `<g class="node${isRead(c.id) ? " read" : ""}${ghosts.has(c.id) ? " ghost" : ""}" data-id="${c.id}" transform="translate(${p.x},${p.y})"><title>${esc(plain(T(c)))}${!EN() && c.term_en ? " — " + esc(plain(c.term_en)) : ""}\n${esc(plain(trf(c, "definition")))}</title><rect width="${W}" height="${H}" rx="8"/><text x="10" y="${H / 2 + 4}">${esc(trunc(plain(T(c))))}</text></g>`; }).join("")}
+      ${nodes.map(c => { const p = pos[c.id]; return `<g class="node${isRead(c.id) ? " read" : ""}${ghosts.has(c.id) ? " ghost" : ""}" data-id="${c.id}" transform="translate(${p.x},${p.y})"><title>${esc(plain(T(c)))}${showTr() && c.term_en ? " — " + esc(plain(c.term_en)) : ""}\n${esc(plain(trf(c, "definition")))}</title><rect width="${W}" height="${H}" rx="8"/><text x="10" y="${H / 2 + 4}">${esc(trunc(plain(T(c))))}</text></g>`; }).join("")}
     </svg>`;
     $$("#mw .node").forEach(g => {
       g.onclick = () => location.hash = `#/${S.setId}/learn/${g.dataset.id}`;
