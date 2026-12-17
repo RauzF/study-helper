@@ -1263,7 +1263,12 @@ function viewMap(arg, rest, snap) {
         <button class="btn icon" id="pclose" title="Clear the selection" aria-label="Clear the selection">✕</button></div>
       ${n ? `<div class="mapwrap prewrap" id="pw"></div>` : `<p class="muted" style="margin:10px 0 0">No prerequisites — a good place to start.</p>`}
     </div>`;
-    const ctx = { reroot: id => select(id) };
+    // "Show its prerequisites" in the drawer is a new history entry, so Back returns to the previous graph
+    const ctx = { reroot: id => {
+      if (id === sel) return;
+      S.mapCarry = { x: $("#mw").scrollLeft, y: $("#mw").scrollTop };
+      sel = id; location.hash = url();
+    } };
     if (n) {
       renderGraph($("#pw"), layoutGraph(shown, edges, { order: true }), {
         mid: "ah-pre", dashed,
@@ -1298,8 +1303,10 @@ function viewMap(arg, rest, snap) {
     if ($("#pw")) { $("#pw").scrollLeft = snap.view.px || 0; $("#pw").scrollTop = snap.view.py || 0; }
   } else {
     if ($("#pw")) $("#pw").scrollLeft = $("#pw").scrollWidth;   // the concept itself is right-most
+    const carry = S.mapCarry; S.mapCarry = null;
     const g = sel && $(`#mw .node[data-id="${CSS.escape(sel)}"]`);
-    if (g) { const r = g.getBBox(), m = g.transform.baseVal.consolidate()?.matrix; if (m) { mw.scrollLeft = m.e + r.width / 2 - mw.clientWidth / 2; mw.scrollTop = m.f + r.height / 2 - mw.clientHeight / 2; } }
+    if (carry) { mw.scrollLeft = carry.x; mw.scrollTop = carry.y; $("#pre").scrollIntoView({ block: "nearest" }); }
+    else if (g) { const r = g.getBBox(), m = g.transform.baseVal.consolidate()?.matrix; if (m) { mw.scrollLeft = m.e + r.width / 2 - mw.clientWidth / 2; mw.scrollTop = m.f + r.height / 2 - mw.clientHeight / 2; } }
   }
   S.viewState = () => ({ x: mw.scrollLeft, y: mw.scrollTop, px: $("#pw")?.scrollLeft || 0, py: $("#pw")?.scrollTop || 0 });
 }
