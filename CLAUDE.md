@@ -2,7 +2,8 @@
 
 Local study app for university / self-study exam prep: one app, many study sets. Developed on Windows.
 User-facing docs: `README.md` (run, modes overview, files), `USER-GUIDE.md` (every feature, view by view) and
-`HOW-TO-ASK.md` (request templates). Don't duplicate them here. A user-visible change also updates `USER-GUIDE.md`.
+`HOW-TO-ASK.md` (request templates). Don't duplicate them here; which change updates which doc: see below.
+`DESIGN.md` (local, gitignored): agreed designs; a section marked **Done** is history, not work to do.
 
 ## Code vs data — what to read
 - **Code (read/edit these):** `app.py` (stdlib HTTP server + JSON API), `web/app.js` (whole UI, plain JS),
@@ -35,6 +36,21 @@ User-facing docs: `README.md` (run, modes overview, files), `USER-GUIDE.md` (eve
 - Set language switch: material vs explanation language (any two codes); translation mode uses `*_tr` fields with fallback to the original. Modes `both` / `mat` / `tr` (`TR()`, `showTr()`, `trf()`).
 - Literal `$` in set text must be `\$` (math delimiter).
 
+## What a change must also update (same commit as the change)
+| Change | Also update |
+|---|---|
+| Anything users can see: new button, view, option, key, label, changed behaviour | `USER-GUIDE.md`, the section for that view |
+| A new tab, or a tab's purpose changes noticeably | also the README "Modes" table (one line per tab) |
+| New `app.py` option, new file in `tools/` | README "Run" / "Files" |
+| New kind of request to Claude | `HOW-TO-ASK.md` |
+| New or changed `set.json` field | skill `references/set-format.md`, the validator if checkable, rebuild the skill; `USER-GUIDE.md` if visible; validate every local set |
+| `tools/validate_set.py` | copy into the skill, rebuild it; validate every local set |
+| The skill's own text | rebuild the skill |
+| Progress format | old files must still load (convert in `openSet()`); update the progress line under Hard rules |
+| A feature from `DESIGN.md` is finished | mark its section **Done** (commit hash) and note where it differs from the design |
+
+No doc update for: bug fixes that restore documented behaviour, refactors, small style tweaks, test data.
+
 ## When you change a feature — keep the skill in sync
 The study-set generator is the Claude skill **theory-study-sets**; `theory-study-sets.skill` here is its zip
 (top folder `theory-study-sets/` with `SKILL.md`, `NOTICE.md`, `references/`, `scripts/`). It does **not** contain
@@ -44,12 +60,14 @@ Rebuild the `.skill` **only when something the skill itself reads changes**: the
 change) never need a rebuild. When a rebuild is due:
 1. Unzip the `.skill` to a temp folder.
 2. Copy `tools/validate_set.py` to `scripts/validate_set.py` (they must stay identical).
-3. If the set format changed: document the new field in `references/set-format.md` and update the
-   "Done so far" line in `SKILL.md`.
+3. If the set format changed: document the new field in `references/set-format.md`.
+   `SKILL.md` doesn't list app features (it points to `USER-GUIDE.md`), so app changes never touch it.
 4. Re-zip with `theory-study-sets/` as the top folder and replace `theory-study-sets.skill` here.
-   Tell the user to save the new `.skill` in Claude again.
+5. End the reply with a clear line telling the user to save the new `.skill` in Claude again.
 
 ## Git
 Default branch: `master` (not `main`). Remote: public GitHub repo — keep personal details out of committed files.
 Commit after each finished, tested feature with a short message (what + why). Don't commit `progress/`
 changes made during testing — restore them, or test on a copy (`--port 9xxx` in a temp folder).
+Before each commit: tested in the browser (see above); header width measured if anything was added to it;
+no personal details in committed files; the docs from the table above are in the same commit.

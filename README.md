@@ -41,13 +41,13 @@ Short answers are checked leniently (no diacritics needed, small typos OK); if t
 ## Files
 
 ```
-app.py                     server (stdlib only)
-web/                       the interface (index.html, app.js, style.css)
-sets/<set-id>/set.json     one study set  (+ sets/<set-id>/img/ for figures)
-progress/<set-id>.json     your progress (created automatically)
-tools/validate_set.py      checks a set:  python tools/validate_set.py sets/<id>/set.json
+app.py                        server (stdlib only)
+web/                          the interface (index.html, app.js, style.css)
+sets/<set-id>/set.json        one study set  (+ sets/<set-id>/img/ for figures)
+progress/<set-id>.json        your progress (created automatically)
+tools/validate_set.py         checks a set:  python tools/validate_set.py sets/<id>/set.json
 tools/migrate_lang_fields.py  renames old *_en translation fields to *_tr (one-time, per set)
-theory-study-sets.skill    Claude skill that generates study sets (a zip; save it as a skill in Claude)
+theory-study-sets.skill       Claude skill that generates study sets (a zip; save it as a skill in Claude)
 ```
 
 To add a set: drop a new folder into `sets/` and reload the page. Only `sets/demo-math-en` is in this repository;
