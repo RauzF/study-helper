@@ -5,6 +5,9 @@ A small local study app: one app, many study sets. Pure Python standard library 
 Study sets are JSON files. You can write them by hand or have Claude generate them from your slides, PDFs or notes
 with the bundled **theory-study-sets** skill — see [HOW-TO-ASK.md](HOW-TO-ASK.md).
 
+> 📖 **[User guide: everything the app can do →](USER-GUIDE.md)**  
+> Learn, Map, Quiz, Flashcards, Duel, Glossary, Download theory, languages, progress, keyboard shortcuts.
+
 ## Run
 
 - Windows: double-click `start.bat`
@@ -14,6 +17,8 @@ with the bundled **theory-study-sets** skill — see [HOW-TO-ASK.md](HOW-TO-ASK.
 Stop it with Ctrl+C in the console window.
 
 ## Modes
+
+A short overview; the [user guide](USER-GUIDE.md) has the details.
 
 | Tab | What it does |
 |---|---|

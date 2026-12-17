@@ -66,6 +66,24 @@ def validate(path):
         if not has_tr:
             warn(f"material ({mat}) and explanations ({langs.get('explanations')}) differ, but no concept has term_tr "
                  "and no question has q_tr: the language switch would show nothing new")
+    # same language (or none given: the app reads that as en/en): no switch, so translation lines can't be hidden
+    exp = langs.get("explanations") or "en"
+    if (mat or "en") == exp:
+        tr = Counter()
+        def find_tr(o):
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    if isinstance(k, str) and k.endswith("_tr") and k != "tf_words_tr" and v not in (None, "", []):
+                        tr[k] += 1
+                    find_tr(v)
+            elif isinstance(o, list):
+                for v in o:
+                    find_tr(v)
+        find_tr(data)
+        if tr:
+            warn(f"material and explanations are both '{exp}', so the app has no language switch, but the set has "
+                 "translation field(s) " + ", ".join(f"{k} x{n}" for k, n in sorted(tr.items()))
+                 + ": they show as extra lines that can't be hidden - remove them, or set a different 'explanations' language")
     for i, g in enumerate(data.get("glossary") or []):
         if isinstance(g, dict) and not ("sr" in g or "en" in g) and not (isinstance(g.get("term"), str) and g["term"].strip()):
             err(f"glossary[{i}]: needs a 'term'")

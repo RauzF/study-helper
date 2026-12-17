@@ -1,7 +1,8 @@
 # Study Helper — notes for Claude Code
 
 Local study app for university / self-study exam prep: one app, many study sets. Developed on Windows.
-User-facing docs: `README.md` (modes, files) and `HOW-TO-ASK.md` (request templates). Don't duplicate them here.
+User-facing docs: `README.md` (run, modes overview, files), `USER-GUIDE.md` (every feature, view by view) and
+`HOW-TO-ASK.md` (request templates). Don't duplicate them here. A user-visible change also updates `USER-GUIDE.md`.
 
 ## Code vs data — what to read
 - **Code (read/edit these):** `app.py` (stdlib HTTP server + JSON API), `web/app.js` (whole UI, plain JS),
