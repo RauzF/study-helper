@@ -1119,10 +1119,9 @@ function viewGlossary(arg, rest, snap) {
 
 /* ---------- graphs: layered left-to-right layout + SVG drawing (main map and prerequisite graph) ---------- */
 const GW = 190, GH = 34, GX = 70, GY = 14, GPAD = 20;
-/* nodes: concepts; edges: [from, to] = "to builds on from". Column = longest path from a node without prerequisites.
-   opts.order: sort each column by the mean height of its prerequisites (fewer crossings) and centre the columns;
-   otherwise the columns are top-aligned in node order (main map). */
-function layoutGraph(nodes, edges, { order = false } = {}) {
+/* nodes: concepts; edges: [from, to] = "to builds on from". Column = longest path from a node without prerequisites;
+   the columns are top-aligned, in node order. */
+function layoutGraph(nodes, edges) {
   const ids = new Set(nodes.map(c => c.id)), preds = {};
   edges.forEach(([a, b]) => { if (ids.has(a) && ids.has(b)) (preds[b] || (preds[b] = [])).push(a); });
   const level = {};
@@ -1139,18 +1138,26 @@ function layoutGraph(nodes, edges, { order = false } = {}) {
   nodes.forEach(c => cols[level[c.id]].push(c));
   const maxRows = Math.max(0, ...cols.map(c => c.length));
   const pos = {};
-  cols.forEach((col, l) => {
-    if (order && l) {
-      const bary = c => { const ps = (preds[c.id] || []).filter(p => pos[p]); return ps.length ? ps.reduce((s, p) => s + pos[p].y, 0) / ps.length : Infinity; };
-      const b = Object.fromEntries(col.map(c => [c.id, bary(c)]));
-      col.sort((x, y) => (b[x.id] - b[y.id]) || (x._i - y._i));
-    }
-    const off = order ? (maxRows - col.length) * (GH + GY) / 2 : 0;
-    col.forEach((c, r) => pos[c.id] = { x: GPAD + l * (GW + GX), y: GPAD + off + r * (GH + GY) });
-  });
+  cols.forEach((col, l) => col.forEach((c, r) => pos[c.id] = { x: GPAD + l * (GW + GX), y: GPAD + r * (GH + GY) }));
   return {
     nodes, pos, edges: edges.filter(([a, b]) => pos[a] && pos[b]),
     width: Math.max(0, GPAD * 2 + nCols * (GW + GX) - GX), height: Math.max(0, GPAD * 2 + maxRows * (GH + GY) - GY),
+  };
+}
+/* A cut-out of the "All chapters" map: every node keeps its column and row from that map; columns and rows with
+   none of these nodes are squeezed out, so the relative positions stay the same. */
+function cutoutLayout(nodes, edges) {
+  if (S.fullMap?.setId !== S.setId) {
+    const all = [];
+    S.set.concepts.forEach(c => (c.depends_on || []).forEach(d => { if (S.byId[d]) all.push([d, c.id]); }));
+    S.fullMap = { setId: S.setId, L: layoutGraph(S.set.concepts, all) };
+  }
+  const fp = S.fullMap.L.pos;
+  const xs = [...new Set(nodes.map(c => fp[c.id].x))].sort((a, b) => a - b), ys = [...new Set(nodes.map(c => fp[c.id].y))].sort((a, b) => a - b);
+  const pos = Object.fromEntries(nodes.map(c => [c.id, { x: GPAD + xs.indexOf(fp[c.id].x) * (GW + GX), y: GPAD + ys.indexOf(fp[c.id].y) * (GH + GY) }]));
+  return {
+    nodes, pos, edges: edges.filter(([a, b]) => pos[a] && pos[b]),
+    width: Math.max(0, GPAD * 2 + xs.length * (GW + GX) - GX), height: Math.max(0, GPAD * 2 + ys.length * (GH + GY) - GY),
   };
 }
 /* opts: mid (arrow-marker id, unique per SVG on the page), cls(c) (extra node classes), badge(c) → {text, title} or null,
@@ -1270,12 +1277,16 @@ function viewMap(arg, rest, snap) {
       sel = id; location.hash = url();
     } };
     if (n) {
-      renderGraph($("#pw"), layoutGraph(shown, edges, { order: true }), {
+      renderGraph($("#pw"), cutoutLayout(shown, edges), {
         mid: "ah-pre", dashed,
         cls: c => c.id === sel ? " root" : "",
         badge: c => S.chapters[c.chapter] ? { text: String(chNo[c.chapter]), title: `Chapter ${chNo[c.chapter]}: ${chT(S.chapters[c.chapter])}` } : null,
         onClick: id => openPeek(id, false, { ctx }),
       });
+      // show the concept itself: right-most column, at its row
+      const pw = $("#pw"), r = $(`#pw .node[data-id="${CSS.escape(sel)}"]`)?.transform.baseVal.consolidate()?.matrix;
+      pw.scrollLeft = pw.scrollWidth;
+      if (r) pw.scrollTop = r.f + GH / 2 - pw.clientHeight / 2;
       $("#phide").onchange = e => { (P().settings || (P().settings = {})).mapHideRead = e.target.checked; saveProgress(); drawPre(); };
       $("#ppath").onclick = () => { const path = [...learningOrder([...pre].filter(id => !isRead(id))), sel]; openPeek(path[0], false, { ctx, path }); };
     }
@@ -1302,7 +1313,6 @@ function viewMap(arg, rest, snap) {
     mw.scrollLeft = snap.view.x || 0; mw.scrollTop = snap.view.y || 0;
     if ($("#pw")) { $("#pw").scrollLeft = snap.view.px || 0; $("#pw").scrollTop = snap.view.py || 0; }
   } else {
-    if ($("#pw")) $("#pw").scrollLeft = $("#pw").scrollWidth;   // the concept itself is right-most
     const carry = S.mapCarry; S.mapCarry = null;
     const g = sel && $(`#mw .node[data-id="${CSS.escape(sel)}"]`);
     if (carry) { mw.scrollLeft = carry.x; mw.scrollTop = carry.y; $("#pre").scrollIntoView({ block: "nearest" }); }
