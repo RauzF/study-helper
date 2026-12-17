@@ -14,8 +14,8 @@ For a study set, Claude confirms the **type** and the **two languages** (materia
 Defaults: university → the course's language for the material, English explanations; self-study → English / English.
 Say it if you want something else (e.g. "Serbian material, Serbian explanations").
 
-If you change the app, add: *"also update the set format doc in the theory-study-sets skill"*, so future study sets
-can use the new feature.
+App changes keep the skill and the docs in sync on their own: if a change adds a set field, Claude updates the
+skill's format doc and rebuilds the skill, and then tells you to save it in Claude again.
 
 ## Copy-paste templates
 

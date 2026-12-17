@@ -7,7 +7,7 @@ User-facing docs: `README.md` (run, modes overview, files), `USER-GUIDE.md` (eve
 
 ## Code vs data — what to read
 - **Code (read/edit these):** `app.py` (stdlib HTTP server + JSON API), `web/app.js` (whole UI, plain JS),
-  `web/style.css`, `web/index.html`, `tools/validate_set.py`.
+  `web/style.css`, `web/index.html`, `tools/validate_set.py`, `tools/migrate_lang_fields.py`.
 - **Don't read unless the task needs it:** `sets/` (big JSON data, a set can be ~300 KB — grep it instead of opening it; only `sets/demo-math-en` is in git,
   the user's own sets are local and gitignored),
   `progress/` (the user's real progress — never delete or rewrite), `web/vendor/katex/` (third-party),
@@ -18,14 +18,15 @@ User-facing docs: `README.md` (run, modes overview, files), `USER-GUIDE.md` (eve
   New libraries get vendored under `web/vendor/`.
 - **Never break existing sets or progress files.** New `set.json` fields are optional with a sensible fallback;
   sets without them must look exactly as before (check with `sets/demo-math-en` and one of the user's local sets, if present).
-- Progress format: `progress/<set-id>.json` per set (read flags, Leitner `cards`, `streak`, `history`, `settings`),
+- Progress format: `progress/<set-id>.json` per set (`concepts` read flags, Leitner `cards`, `streak`, `history`, `settings`),
   plus `progress/@overall.json` = overall streak (`@` can't occur in a set id). Keep old files loadable.
 - Header bar must stay on one line at ~1300 px width (it wraps easily — measure after adding anything to it).
 - Don't change `sets/*/set.json` content unless asked; if you do, run `python tools/validate_set.py sets/<id>/set.json`.
 
 ## Running and testing
 - Run: `python app.py --port 8765 --no-browser` (or `start.bat`). Restart after changing `app.py`; reload the page for `web/` changes.
-- After a UI change, actually open the affected views (Learn, Map, Quiz, Flashcards, Duel, Glossary) in a browser
+- After a UI change, actually open the affected parts in a browser: the views (Learn, Map, Quiz, Flashcards, Duel,
+  Glossary) and whatever else you touched (home page, peek drawer, Download theory dialog, ⓘ popovers, Back/Forward)
   and check the console for errors; test one set with the new feature and one old set without it.
 - Validator: `python tools/validate_set.py sets/<id>/set.json` — 0 errors required; read the warnings.
 
@@ -35,6 +36,8 @@ User-facing docs: `README.md` (run, modes overview, files), `USER-GUIDE.md` (eve
   `T(c)`, `chT(ch)`, `secT(ch)` (language-aware names), `saveProgress()` (debounced POST).
 - Set language switch: material vs explanation language (any two codes); translation mode uses `*_tr` fields with fallback to the original. Modes `both` / `mat` / `tr` (`TR()`, `showTr()`, `trf()`).
 - Literal `$` in set text must be `\$` (math delimiter).
+- Back/Forward restores each page (the user guide promises it): a view gets `snap` and sets `S.viewState = () => ({…})`
+  with JSON-safe state it can restore. A new view, or new state in a view (open panel, selection, choices), does the same.
 
 ## What a change must also update (same commit as the change)
 | Change | Also update |
@@ -42,6 +45,7 @@ User-facing docs: `README.md` (run, modes overview, files), `USER-GUIDE.md` (eve
 | Anything users can see: new button, view, option, key, label, changed behaviour | `USER-GUIDE.md`, the section for that view |
 | A new tab, or a tab's purpose changes noticeably | also the README "Modes" table (one line per tab) |
 | New `app.py` option, new file in `tools/` | README "Run" / "Files" |
+| New library in `web/vendor/` | README "License" (bundled third-party code and its license file) |
 | New kind of request to Claude | `HOW-TO-ASK.md` |
 | New or changed `set.json` field | skill `references/set-format.md`, the validator if checkable, rebuild the skill; `USER-GUIDE.md` if visible; validate every local set |
 | `tools/validate_set.py` | copy into the skill, rebuild it; validate every local set |
@@ -67,7 +71,8 @@ change) never need a rebuild. When a rebuild is due:
 
 ## Git
 Default branch: `master` (not `main`). Remote: public GitHub repo — keep personal details out of committed files.
-Commit after each finished, tested feature with a short message (what + why). Don't commit `progress/`
-changes made during testing — restore them, or test on a copy (`--port 9xxx` in a temp folder).
+Commit after each finished, tested feature with a short message (what + why).
+`progress/` is gitignored, so it can't be committed, but it is the user's real progress: never test in a way that
+changes it. Test on a copy (`app.py`, `web/`, `sets/`, `progress/` in a temp folder, `--port 9xxx`).
 Before each commit: tested in the browser (see above); header width measured if anything was added to it;
 no personal details in committed files; the docs from the table above are in the same commit.
