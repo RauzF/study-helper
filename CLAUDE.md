@@ -7,7 +7,8 @@ User-facing docs: `README.md` (run, modes overview, files), `USER-GUIDE.md` (eve
 
 ## Code vs data — what to read
 - **Code (read/edit these):** `app.py` (stdlib HTTP server + JSON API), `web/app.js` (whole UI, plain JS),
-  `web/style.css`, `web/index.html`, `tools/validate_set.py`, `tools/migrate_lang_fields.py`.
+  `web/style.css`, `web/index.html`, `tools/validate_set.py`, `tools/migrate_lang_fields.py`,
+  `tools/pre_commit.py` (+ `.githooks/pre-commit`).
 - **Don't read unless the task needs it:** `sets/` (big JSON data, a set can be ~300 KB — grep it instead of opening it; only `sets/demo-math-en` is in git,
   the user's own sets are local and gitignored),
   `progress/` (the user's real progress — never delete or rewrite), `web/vendor/katex/` (third-party),
@@ -74,5 +75,8 @@ Default branch: `master` (not `main`). Remote: public GitHub repo — keep perso
 Commit after each finished, tested feature with a short message (what + why).
 `progress/` is gitignored, so it can't be committed, but it is the user's real progress: never test in a way that
 changes it. Test on a copy (`app.py`, `web/`, `sets/`, `progress/` in a temp folder, `--port 9xxx`).
+The pre-commit hook (`tools/pre_commit.py`, enabled by `git config core.hooksPath .githooks`) enforces the
+mechanical rules; a blocked commit means fix the cause, never `--no-verify`. Read its warnings. A new rule a
+script can check goes into the hook, not only into this file.
 Before each commit: tested in the browser (see above); header width measured if anything was added to it;
 no personal details in committed files; the docs from the table above are in the same commit.

@@ -47,12 +47,19 @@ sets/<set-id>/set.json        one study set  (+ sets/<set-id>/img/ for figures)
 progress/<set-id>.json        your progress (created automatically)
 tools/validate_set.py         checks a set:  python tools/validate_set.py sets/<id>/set.json
 tools/migrate_lang_fields.py  renames old *_en translation fields to *_tr (one-time, per set)
+tools/pre_commit.py           checks the repo rules before each commit (for contributors, see below)
+.githooks/pre-commit          runs tools/pre_commit.py from git
 theory-study-sets.skill       Claude skill that generates study sets (a zip; save it as a skill in Claude)
 ```
 
 To add a set: drop a new folder into `sets/` and reload the page. Only `sets/demo-math-en` is in this repository;
 your own sets and `progress/` are ignored by git (see `.gitignore`).
 To reset progress for a set: delete `progress/<set-id>.json`.
+
+Changing the code? Turn on the pre-commit checks once per clone: `git config core.hooksPath .githooks`.
+They block commits that break a repo rule (non-stdlib import, network loads in `web/`, a set that fails
+validation, the skill's validator out of sync, personal paths or e-mail, missing README lines) and
+remind you about `USER-GUIDE.md` when `web/` changes.
 
 ## License
 
