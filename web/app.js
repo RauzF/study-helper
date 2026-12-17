@@ -1,6 +1,7 @@
 /* Study Helper front end. Plain JS, no build step.
-   Routes: #/  (set list)   #/<setId>/<view>[/<conceptId>]
-   Views: learn, map, quiz, cards, duel, glossary */
+   Routes: #/  (set list)   #/<setId>/<view>[/<arg>/<more…>]
+   Views: learn[/<conceptId>], map[/<chapterId|all>/<conceptId>], quiz[/run|/results], cards, duel, glossary.
+   Each view is called as view(arg, rest, snap); snap = the remembered state of this history entry (see route()). */
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -296,28 +297,137 @@ async function openSet(id) {
   if (st && (st.lang === "sr" || st.lang === "en" || (!st.lang && st.showEn === false))) { st.lang = st.lang === "en" ? "tr" : "mat"; delete st.showEn; }
   S.byId = {}; S.qByConcept = {};
   data.concepts.forEach((c, i) => { c._i = i; S.byId[c.id] = c; });
-  data.questions.forEach(q => (S.qByConcept[q.concept] || (S.qByConcept[q.concept] = [])).push(q));
+  S.qById = {};
+  data.questions.forEach(q => { S.qById[q.id] = q; (S.qByConcept[q.concept] || (S.qByConcept[q.concept] = [])).push(q); });
   S.chapters = Object.fromEntries(data.chapters.map(c => [c.id, c]));
   syncLang();
   renderStreak();
   return true;
 }
+/* Remembered page state: every history entry gets a key (history.state.key). When route() leaves an entry it stores
+   a snapshot {scroll, view}: view = S.viewState?.(), JSON-safe state a view may offer. Coming back to the entry
+   (Back/Forward, reload, language switch) passes the snapshot to the view, which restores itself. Snapshots live in
+   memory + sessionStorage (this tab only), the last 50 entries. */
+const SNAPS = new Map(), SNAP_MAX = 50;
+function snapGet(key) {
+  let s = SNAPS.get(key);
+  if (s == null) try { s = sessionStorage.getItem("sh:snap:" + key); } catch (e) {}
+  if (s == null) return null;
+  try { return JSON.parse(s); } catch (e) { return null; }
+}
+function snapPut(key, v) {
+  const s = JSON.stringify(v);
+  SNAPS.delete(key); SNAPS.set(key, s);
+  let keys = [];
+  try { keys = JSON.parse(sessionStorage.getItem("sh:snapkeys") || "[]").filter(k => k !== key); } catch (e) {}
+  keys.push(key);
+  while (keys.length > SNAP_MAX) { const old = keys.shift(); SNAPS.delete(old); try { sessionStorage.removeItem("sh:snap:" + old); } catch (e) {} }
+  try { sessionStorage.setItem("sh:snapkeys", JSON.stringify(keys)); sessionStorage.setItem("sh:snap:" + key, s); } catch (e) {}
+}
+function saveSnap() {
+  if (!S.curKey) return;
+  let view = null;
+  try { view = S.viewState?.() ?? null; } catch (e) { console.error(e); }
+  snapPut(S.curKey, { scroll: $("#scroller").scrollTop, view });
+}
+// change the URL of the current history entry (map chapter, quiz results) without a new entry or a re-render
+function replaceHash(hash) { history.replaceState(history.state, "", hash); }
 async function route() {
-  const [setId, view = "learn", arg] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
-  $("#scroller").scrollTop = 0;
+  closePeek();
+  saveSnap();
+  S.leave?.(); S.leave = null; S.viewState = null;
+  if (!history.state?.key) history.replaceState({ ...(history.state || {}), key: Date.now().toString(36) + Math.random().toString(36).slice(2, 7) }, "");
+  S.curKey = history.state.key;
+  const snap = snapGet(S.curKey);
+  const [setId, view = "learn", arg, ...rest] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  const sc = $("#scroller");
+  if (!snap) sc.scrollTop = 0;
   document.onkeydown = null;
   if (!setId) {
     S.set = null; S.setId = null; $("#tabs").hidden = true; $("#lang").hidden = true; $("#setTitle").textContent = ""; renderStreak();
-    await loadSets(); return viewHome();
+    await loadSets(); viewHome();
+  } else {
+    if (!(await openSet(setId))) return;
+    $("#tabs").hidden = false;
+    $("#setTitle").textContent = TR() ? (S.set.title_tr || S.set.title) : S.set.title;
+    syncLang();
+    $$("#tabs a").forEach(a => { a.href = `#/${setId}/${a.dataset.v}`; a.classList.toggle("on", a.dataset.v === view); });
+    ({ learn: viewLearn, map: viewMap, quiz: viewQuiz, cards: viewCards, duel: viewDuel, glossary: viewGlossary }[view] || viewLearn)(arg, rest, snap);
   }
-  if (!(await openSet(setId))) return;
-  $("#tabs").hidden = false;
-  $("#setTitle").textContent = TR() ? (S.set.title_tr || S.set.title) : S.set.title;
-  syncLang();
-  $$("#tabs a").forEach(a => { a.href = `#/${setId}/${a.dataset.v}`; a.classList.toggle("on", a.dataset.v === view); });
-  ({ learn: viewLearn, map: viewMap, quiz: viewQuiz, cards: viewCards, duel: viewDuel, glossary: viewGlossary }[view] || viewLearn)(arg);
+  if (snap) sc.scrollTop = snap.scroll || 0;
 }
 window.addEventListener("hashchange", route);
+// a reload keeps the page state too (e.g. the answers of a running quiz)
+window.addEventListener("pagehide", saveSnap);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveSnap(); });
+
+/* ---------- peek drawer: a concept in a panel over the current page ----------
+   Links with data-peek="<conceptId>" open it (they keep their href, so Ctrl/Shift/middle-click still open a tab).
+   Links inside the drawer add a step to its own history (← walks back). It never changes the URL. */
+const PK = { stack: [], prevFocus: null };
+const peekOpen = () => !!$("#peek") && !$("#peek").hidden;
+function openPeek(id, push) {
+  if (!S.byId[id]) return;
+  let d = $("#peek");
+  if (!d) {
+    d = document.createElement("div"); d.id = "peek"; d.hidden = true;
+    d.innerHTML = `<div class="peek-dim"></div><aside class="peek-panel" role="dialog" aria-modal="true" aria-label="Concept" tabindex="-1"><div class="peek-head"></div><div class="peek-body"></div></aside>`;
+    document.body.appendChild(d);
+    $(".peek-dim", d).onclick = closePeek;
+  }
+  if (d.hidden) PK.prevFocus = document.activeElement;
+  if (!push || d.hidden) PK.stack = [];
+  if (PK.stack[PK.stack.length - 1] !== id) PK.stack.push(id);
+  d.hidden = false;
+  renderPeek();
+  $(".peek-panel", d).focus({ preventScroll: true });
+}
+function closePeek() {
+  const d = $("#peek");
+  if (!d || d.hidden) return;
+  d.hidden = true; PK.stack = []; $(".peek-body", d).innerHTML = "";
+  const f = PK.prevFocus; PK.prevFocus = null;
+  if (f && document.contains(f)) f.focus?.({ preventScroll: true });
+}
+function renderPeek(keepScroll) {
+  const d = $("#peek"), panel = $(".peek-panel", d), id = PK.stack[PK.stack.length - 1];
+  const c = cv(S.byId[id]), ch = S.chapters[c.chapter], read = isRead(id);
+  $(".peek-head", d).innerHTML = `<div class="peek-top">
+      ${PK.stack.length > 1 ? `<button class="btn icon" id="pkback" title="Back to ${esc(plain(T(S.byId[PK.stack[PK.stack.length - 2]])))}" aria-label="Back">←</button>` : ""}
+      <div class="peek-title"><div class="small muted">${esc(chT(ch))}${showTr() && ch?.title_tr ? ` · <span class="en-term">${esc(ch.title_tr)}</span>` : ""}</div>
+        <div class="terms"><b>${mdi(c.term)}</b>${c.term_tr ? `<span class="en-term">${mdi(c.term_tr)}</span>` : ""}</div></div>
+      <button class="btn icon" id="pkx" title="Close (Esc)" aria-label="Close">✕</button></div>
+    <div class="row"><a class="btn" id="pkfull" href="#/${S.setId}/learn/${id}">Open full page</a>
+      <button class="btn${read ? "" : " primary"}" id="pkmark">${read ? "✓ Understood (undo)" : "Mark as understood"}</button></div>`;
+  $(".peek-body", d).innerHTML = `<div class="concept">${conceptHTML(S.byId[id], { head: false })}</div>`;
+  if (!keepScroll) panel.scrollTop = 0;
+  $("#pkx").onclick = closePeek;
+  if ($("#pkback")) $("#pkback").onclick = () => { PK.stack.pop(); renderPeek(); };
+  $("#pkfull").onclick = e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey) closePeek(); };
+  $("#pkmark").onclick = () => { setRead(id, !isRead(id)); refreshRead(id); renderPeek(true); };
+}
+document.addEventListener("click", e => {
+  const a = e.target.closest?.("a[data-peek]");
+  if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  openPeek(a.dataset.peek, !!a.closest("#peek"));
+});
+// while the drawer is open it owns the keyboard: Esc closes it, other keys (arrows scroll it) never reach the
+// view's document.onkeydown (quiz 1–6 / A–F / Enter, flashcard Space / 1–3)
+window.addEventListener("keydown", e => {
+  if (!peekOpen()) return;
+  if (e.key === "Escape") { e.preventDefault(); closePeek(); }
+  e.stopPropagation();
+}, true);
+// after "Mark as understood" somewhere: update whatever shows that concept's read state
+function refreshRead(id) {
+  const v = isRead(id);
+  $$(`.side a.c[data-id="${id}"] .dot`).forEach(d => d.classList.toggle("read", v));
+  if ($(".side")) updateSecCounts();
+  $$(`#mw .node[data-id="${id}"]`).forEach(g => g.classList.toggle("read", v));
+  const m = $("#mark");
+  if (m && m.dataset.id === id) { m.textContent = v ? "✓ Understood (undo)" : "Mark as understood"; m.classList.toggle("primary", !v); }
+}
 initHelp();
 function syncLang() {
   const sel = $("#lang");
@@ -386,13 +496,13 @@ function updateSecCounts() {
     if (el) el.textContent = `${dots.filter(x => x.classList.contains("read")).length}/${dots.length}`;
   });
 }
-function viewLearn(conceptId) {
+function viewLearn(conceptId, rest, snap) {
   const set = S.set;
   const cur = S.byId[conceptId] || set.concepts.find(c => !isRead(c.id)) || set.concepts[0];
   const chBlock = ch => {
     const cs = set.concepts.filter(c => c.chapter === ch.id);
     return `<div class="ch" data-ch="${ch.id}">${esc(chT(ch))}</div>` + cs.map(c =>
-      `<a class="c${c.id === cur.id ? " on" : ""}" href="#/${S.setId}/learn/${c.id}" data-ch="${ch.id}" data-s="${esc(norm([c.term, c.term_tr, ...(c.aliases || [])].filter(Boolean).join(" ")))}"><span class="dot${isRead(c.id) ? " read" : ""}"></span><span>${mdi(T(c))}</span></a>`).join("");
+      `<a class="c${c.id === cur.id ? " on" : ""}" href="#/${S.setId}/learn/${c.id}" data-id="${c.id}" data-ch="${ch.id}" data-s="${esc(norm([c.term, c.term_tr, ...(c.aliases || [])].filter(Boolean).join(" ")))}"><span class="dot${isRead(c.id) ? " read" : ""}"></span><span>${mdi(T(c))}</span></a>`).join("");
   };
   const secs = sectionsOf(set);
   const closed = new Set(settings().closedSections || []);
@@ -423,19 +533,22 @@ function viewLearn(conceptId) {
     });
   });
   renderConcept(cur);
-  $(".side a.c.on")?.scrollIntoView({ block: "center" });
+  const sideEl = $(".side");
+  if (snap?.view) sideEl.scrollTop = snap.view.side || 0;
+  else $(".side a.c.on")?.scrollIntoView({ block: "center" });
+  S.viewState = () => ({ side: sideEl.scrollTop });
 }
-function renderConcept(c0) {
+/* The body of a concept, as on the Learn page: used by Learn and the peek drawer.
+   opts.head = false leaves out the chapter line and the term (the drawer has them in its header);
+   opts.linkTo(id) = href of a concept link; opts.peek = false makes those links plain navigation. */
+function conceptHTML(c0, { head = true, linkTo = id => `#/${S.setId}/learn/${id}`, peek = true } = {}) {
   const c = cv(c0);
   const ch = S.chapters[c.chapter];
-  const list = S.set.concepts, prev = list[c._i - 1], next = list[c._i + 1];
-  const qs = S.qByConcept[c.id] || [];
   const deps = (c.depends_on || []).map(id => S.byId[id]).filter(Boolean);
-  const usedBy = list.filter(x => (x.depends_on || []).includes(c.id));
-  const el = $("#cview");
-  el.innerHTML = `<div class="panel concept">
-    <div class="small muted">${esc(chT(ch))}${showTr() && ch?.title_tr ? ` · <span class="en-term">${esc(ch.title_tr)}</span>` : ""}</div>
-    <div class="terms"><h1>${mdi(c.term)}</h1>${c.term_tr ? `<span class="en-term">${mdi(c.term_tr)}</span>` : ""}</div>
+  const usedBy = S.set.concepts.filter(x => (x.depends_on || []).includes(c.id));
+  const link = (id, inner) => `<a href="${linkTo(id)}"${peek ? ` data-peek="${id}"` : ""}>${inner}</a>`;
+  return `${head ? `<div class="small muted">${esc(chT(ch))}${showTr() && ch?.title_tr ? ` · <span class="en-term">${esc(ch.title_tr)}</span>` : ""}</div>
+    <div class="terms"><h1>${mdi(c.term)}</h1>${c.term_tr ? `<span class="en-term">${mdi(c.term_tr)}</span>` : ""}</div>` : ""}
     <div class="def">${md(c.definition)}</div>
     ${md(c.explanation)}
     ${c.formula ? `<h3>Formula</h3>${/\$/.test(c.formula) ? `<div class="formula">${md(c.formula)}</div>` : `<pre>${esc(c.formula)}</pre>`}` : ""}
@@ -443,24 +556,29 @@ function renderConcept(c0) {
     ${(c.figures || []).map(f => `<figure><img src="/sets/${S.setId}/${esc(f.src)}" alt="${esc(f.caption || "")}" loading="lazy"><figcaption>${md(f.caption).replace(/^<p>|<\/p>$/g, "")}</figcaption></figure>`).join("")}
     ${c.key_points?.length ? `<div class="box key"><h4>${LBL().key}</h4><ul>${c.key_points.map(k => `<li>${md(k).replace(/^<p>|<\/p>$/g, "")}</li>`).join("")}</ul></div>` : ""}
     ${c.example ? `<div class="box ex"><h4>Example</h4>${md(c.example)}</div>` : ""}
-    ${(c.confused_with || []).map(v => S.byId[v.id] ? `<div class="box vs"><h4>Don't confuse with: <a href="#/${S.setId}/learn/${v.id}">${mdi(T(S.byId[v.id]))}</a></h4>${md(v.difference)}</div>` : "").join("")}
+    ${(c.confused_with || []).map(v => S.byId[v.id] ? `<div class="box vs"><h4>Don't confuse with: ${link(v.id, mdi(T(S.byId[v.id])))}</h4>${md(v.difference)}</div>` : "").join("")}
     ${c.pitfall ? `<div class="box pit"><h4>${LBL().trap}</h4>${md(c.pitfall)}</div>` : ""}
     ${c.ambiguity ? `<div class="box amb"><h4>${LBL().note}</h4>${md(c.ambiguity)}</div>` : ""}
-    ${deps.length ? `<h3>Builds on</h3><div class="links">${deps.map(d => `<a href="#/${S.setId}/learn/${d.id}">← ${mdi(T(d))}</a>`).join("")}</div>` : ""}
-    ${usedBy.length ? `<h3>Needed for</h3><div class="links">${usedBy.map(d => `<a href="#/${S.setId}/learn/${d.id}">${mdi(T(d))} →</a>`).join("")}</div>` : ""}
-    ${c.src ? `<p class="src" style="margin-top:14px">Source: ${esc(c.src)}</p>` : ""}
-  </div>
+    ${deps.length ? `<h3>Builds on</h3><div class="links">${deps.map(d => link(d.id, `← ${mdi(T(d))}`)).join("")}</div>` : ""}
+    ${usedBy.length ? `<h3>Needed for</h3><div class="links">${usedBy.map(d => link(d.id, `${mdi(T(d))} →`)).join("")}</div>` : ""}
+    ${c.src ? `<p class="src" style="margin-top:14px">Source: ${esc(c.src)}</p>` : ""}`;
+}
+function renderConcept(c0) {
+  const c = cv(c0);
+  const list = S.set.concepts, prev = list[c._i - 1], next = list[c._i + 1];
+  const qs = S.qByConcept[c.id] || [];
+  const el = $("#cview");
+  el.innerHTML = `<div class="panel concept">${conceptHTML(c0)}</div>
   ${qs.length ? `<details class="inq"><summary>Test yourself on this concept (${qs.length})</summary><div class="qwrap" id="inq"></div></details>` : ""}
     <div class="navrow below">
       ${prev ? `<a class="btn" title="${esc(plain(T(prev)))}" href="#/${S.setId}/learn/${prev.id}">← ${mdi(T(prev))}</a>` : "<span></span>"}
-      <button class="btn${isRead(c.id) ? "" : " primary"}" id="mark">${isRead(c.id) ? "✓ Understood (undo)" : "Mark as understood"}</button>
+      <button class="btn${isRead(c.id) ? "" : " primary"}" id="mark" data-id="${c.id}">${isRead(c.id) ? "✓ Understood (undo)" : "Mark as understood"}</button>
       ${next ? `<a class="btn" title="${esc(plain(T(next)))}" href="#/${S.setId}/learn/${next.id}">${mdi(T(next))} →</a>` : "<span></span>"}
     </div>`;
   $("#mark").onclick = () => {
     const v = !isRead(c.id); setRead(c.id, v);
-    $$(".side a.c").find(a => a.getAttribute("href").endsWith("/" + c.id))?.querySelector(".dot").classList.toggle("read", v);
-    updateSecCounts();
-    if (v && next) location.hash = `#/${S.setId}/learn/${next.id}`; else renderConcept(c);
+    refreshRead(c.id);
+    if (v && next) location.hash = `#/${S.setId}/learn/${next.id}`;
   };
   const inq = $("#inq");
   if (inq) qs.forEach(q => inq.appendChild(questionEl(q, { onDone: ok => grade(q.id, ok ? "right" : "wrong") })));
@@ -478,14 +596,20 @@ function questionEl(q0, opts = {}) {
     ${q.q_tr ? `<div class="prompt-en">${mdi(q.q_tr)}</div>` : ""}
     <div class="body"></div><div class="fb"></div>`;
   const body = $(".body", el), fb = $(".fb", el);
-  let done = false;
+  let done = false, quiet = false;   // quiet: replaying a saved answer (opts.restore) — no grading, no callbacks
+  const onDone = ok => { if (!quiet) opts.onDone?.(ok); };
+  const onPick = () => { if (!quiet) opts.onPick?.(); };
+  const fbo = { onOverride: () => { el._over = true; el.dataset.result = "right"; if (!quiet) { opts.onOverride?.(); grade(q0.id, "right"); } } };
+  const feedback = (ok, detail) => showFeedback(q, fb, ok, detail, fbo);
   const finish = (ok, detail) => {
     if (done) return; done = true;
     el.dataset.result = ok ? "right" : "wrong";
-    if (opts.deferred) { opts.onDone?.(ok); return; }
-    showFeedback(q, fb, ok, detail, opts);
-    opts.onDone?.(ok);
+    if (opts.deferred) { onDone(ok); return; }
+    feedback(ok, detail);
+    onDone(ok);
   };
+  // what was answered, for remembered page state: {result, given, over}; opts.restore takes the same object
+  el._snapshot = () => ({ result: el.dataset.result || null, given: el._given, over: !!el._over });
   const keyOf = i => String.fromCharCode(65 + i);
 
   if (q.type === "mcq" || q.type === "multi") {
@@ -501,7 +625,8 @@ function questionEl(q0, opts = {}) {
     if (q.type === "mcq") {
       btns.forEach(b => b.onclick = () => {
         const i = +b.dataset.i;
-        if (opts.deferred) { btns.forEach(x => x.classList.toggle("sel", x === b)); el.dataset.result = i === q.answer ? "right" : "wrong"; el._commit = () => { reveal(new Set([i])); showFeedback(q, fb, i === q.answer, null, opts); }; opts.onPick?.(); return; }
+        el._given = i;
+        if (opts.deferred) { btns.forEach(x => x.classList.toggle("sel", x === b)); el.dataset.result = i === q.answer ? "right" : "wrong"; el._commit = () => { reveal(new Set([i])); feedback(i === q.answer); }; onPick(); return; }
         reveal(new Set([i])); finish(i === q.answer);
       });
     } else {
@@ -510,11 +635,12 @@ function questionEl(q0, opts = {}) {
         const picked = new Set(btns.filter(b => b.classList.contains("sel")).map(b => +b.dataset.i));
         const ok = picked.size === correctSet.size && [...picked].every(i => correctSet.has(i));
         $(".chk", body).disabled = true;
+        el._given = [...picked];
         if (opts.deferred) { // exam sprint: lock the choice, no feedback until the end
           btns.forEach(b => b.disabled = true);
           el.dataset.result = ok ? "right" : "wrong";
-          el._commit = () => { reveal(picked); showFeedback(q, fb, ok, null, opts); };
-          opts.onPick?.(); return;
+          el._commit = () => { reveal(picked); feedback(ok); };
+          onPick(); return;
         }
         reveal(picked); finish(ok);
       };
@@ -525,7 +651,8 @@ function questionEl(q0, opts = {}) {
     const btns = $$(".opt", body);
     btns.forEach(b => b.onclick = () => {
       const v = b.dataset.v === "true", ok = v === q.answer;
-      if (opts.deferred) { btns.forEach(x => x.classList.toggle("sel", x === b)); el.dataset.result = ok ? "right" : "wrong"; el._commit = () => { btns.forEach(x => { x.disabled = true; if ((x.dataset.v === "true") === q.answer) x.classList.add("right"); else if (x === b) x.classList.add("wrong"); }); showFeedback(q, fb, ok, null, opts); }; opts.onPick?.(); return; }
+      el._given = v;
+      if (opts.deferred) { btns.forEach(x => x.classList.toggle("sel", x === b)); el.dataset.result = ok ? "right" : "wrong"; el._commit = () => { btns.forEach(x => { x.disabled = true; if ((x.dataset.v === "true") === q.answer) x.classList.add("right"); else if (x === b) x.classList.add("wrong"); }); feedback(ok); }; onPick(); return; }
       btns.forEach(x => { x.disabled = true; if ((x.dataset.v === "true") === q.answer) x.classList.add("right"); else if (x === b) x.classList.add("wrong"); });
       finish(ok);
     });
@@ -539,7 +666,8 @@ function questionEl(q0, opts = {}) {
       if (!give && !v.trim()) return inp.focus();
       const ok = !give && checkShort(v, q.answer);
       inp.disabled = true; $$("button", body).forEach(b => b.disabled = true);
-      if (opts.deferred) { el.dataset.result = ok ? "right" : "wrong"; el._commit = () => showFeedback(q, fb, ok, { typed: v }, opts); opts.onPick?.(); return; }
+      el._given = v;   // "" = "I don't know"
+      if (opts.deferred) { el.dataset.result = ok ? "right" : "wrong"; el._commit = () => feedback(ok, { typed: v }); onPick(); return; }
       finish(ok, { typed: v });
     };
     $(".chk", body).onclick = () => go(false);
@@ -562,9 +690,28 @@ function questionEl(q0, opts = {}) {
     chk.onclick = () => {
       const ok = seq.every((v, k) => v === k);
       chk.disabled = true; $$(".opt", body).forEach(b => b.disabled = true);
-      if (opts.deferred) { el.dataset.result = ok ? "right" : "wrong"; el._commit = () => showFeedback(q, fb, ok, null, opts); opts.onPick?.(); return; }
+      el._given = [...seq];
+      if (opts.deferred) { el.dataset.result = ok ? "right" : "wrong"; el._commit = () => feedback(ok); onPick(); return; }
       finish(ok);
     };
+  }
+  // opts.restore: draw an already-answered question by replaying the saved answer quietly. Not deferred: with its
+  // feedback. Deferred (exam sprint): picked, feedback later via el._commit(), as after a real pick.
+  const r = opts.restore;
+  if (r && r.given != null) {
+    const g = r.given, opt = test => $$(".opt", body).find(test);
+    quiet = true;
+    try {
+      if (q.type === "mcq") opt(b => +b.dataset.i === g)?.click();
+      else if (q.type === "multi") { $$(".opt", body).forEach(b => b.classList.toggle("sel", g.includes(+b.dataset.i))); $(".chk", body).click(); }
+      else if (q.type === "tf") opt(b => (b.dataset.v === "true") === g)?.click();
+      else if (q.type === "short") { if (g === "") $(".idk", body).click(); else { $("input", body).value = g; $(".chk", body).click(); } }
+      else if (q.type === "order") { g.forEach(i => opt(b => +b.dataset.i === i)?.click()); $(".chk", body).click(); }
+    } finally { quiet = false; }
+    if (r.over) {
+      const over = () => { quiet = true; try { $(".override", fb)?.click(); } finally { quiet = false; } };
+      if (el._commit) { const c = el._commit; el._commit = () => { c(); over(); }; } else over();
+    }
   }
   return el;
 }
@@ -577,15 +724,29 @@ function showFeedback(q, fb, ok, detail, opts) {
   fb.innerHTML = `<div class="feedback ${ok ? "ok" : "bad"}">
     <div class="verdict">${ok ? "Correct" : "Not quite"}${detail?.typed ? ` <span class="muted small">— you wrote “${esc(detail.typed)}”</span>` : ""}</div>
     ${ans}${md(q.explanation)}
-    <div class="row small">${c ? `<a href="#/${S.setId}/learn/${c.id}">Open concept: ${mdi(T(c))}</a>` : ""}
+    <div class="row small">${c ? `<a href="#/${S.setId}/learn/${c.id}" data-peek="${c.id}">Open concept: ${mdi(T(c))}</a>` : ""}
     ${!ok && q.type === "short" && detail?.typed ? `<span class="spacer"></span><button class="btn override">I was right</button>` : ""}</div>
   </div>`;
   const ov = $(".override", fb);
-  if (ov) ov.onclick = () => { opts.onOverride?.(); grade(q.id, "right"); fb.querySelector(".feedback").className = "feedback ok"; fb.querySelector(".verdict").textContent = "Counted as correct"; ov.remove(); };
+  if (ov) ov.onclick = () => { opts.onOverride?.(); fb.querySelector(".feedback").className = "feedback ok"; fb.querySelector(".verdict").textContent = "Counted as correct"; ov.remove(); };
 }
 
-/* ---------- quiz ---------- */
-function viewQuiz() {
+/* ---------- quiz ----------
+   #/<set>/quiz = setup, #/<set>/quiz/run = a running quiz (its own history entry, so Back returns to the setup),
+   which becomes #/<set>/quiz/results in the same entry when it ends. Run and results restore from the snapshot. */
+const lastResKey = () => "sh:lastres:" + S.setId;
+function lastResults() { try { return JSON.parse(sessionStorage.getItem(lastResKey()) || "null"); } catch (e) { return null; } }
+function startRun(qs, sprint, seconds) { S.pendingRun = { qs, sprint, seconds }; location.hash = `#/${S.setId}/quiz/run`; }
+function viewQuiz(arg, rest, snap) {
+  const v = snap?.view;
+  if (arg === "run" || arg === "results") {
+    if (v?.mode === "run" && runQuiz(null, null, null, v) !== false) return;
+    if (v?.mode === "results") return renderResults(v);
+    if (arg === "run" && S.pendingRun) { const r = S.pendingRun; S.pendingRun = null; return runQuiz(r.qs, r.sprint, r.seconds); }
+    const last = arg === "results" && lastResults();
+    if (last) return renderResults(last);
+    replaceHash(`#/${S.setId}/quiz`);   // nothing to show: back to the setup
+  }
   const set = S.set, ex = set.exam || {};
   const types = [...new Set(set.questions.map(q => q.type))];
   const secs = sectionsOf(set);
@@ -593,6 +754,7 @@ function viewQuiz() {
   const chapterBoxes = () => secs.length
     ? secs.map(s => `<div class="secgroup"><div class="sechead">${esc(s.title)}</div><div class="cols">${s.chapters.map(box).join("")}</div></div>`).join("")
     : `<div class="cols">${set.chapters.map(box).join("")}</div>`;
+  const last = lastResults();
   main.innerHTML = `<div class="panel setup">
     <h2>Quiz</h2>
     <fieldset><legend>Chapters</legend>${chapterBoxes()}
@@ -606,6 +768,7 @@ function viewQuiz() {
       <button class="btn primary" id="go">Start practice</button>
       ${UNI() ? `<button class="btn" id="sprint" title="Timed, feedback only at the end — like the real test">⏱ Exam sprint${ex.minutes ? ` (${ex.minutes} min)` : ""}</button>`
         : `<button class="btn" id="sprint" title="Timed, feedback only at the end">⏱ Timed challenge</button><label class="small">for <input id="mins" type="number" min="1" max="120" value="${settings().challengeMin || 10}" style="width:56px;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)"> min</label>`}
+      ${last ? `<a class="btn" href="#/${S.setId}/quiz/results" title="The last results in this browser tab">↩ Last results (${last.score}/${last.total})</a>` : ""}
       <span class="spacer"></span><span class="small muted" id="hist"></span>
     </div></div>`;
   const h = (P().history || []).filter(r => r.mode === "sprint").slice(-3);
@@ -615,6 +778,19 @@ function viewQuiz() {
   $$(".secpick").forEach(a => a.onclick = () => {
     const ids = new Set(secs[+a.dataset.sec].chapters.map(ch => ch.id));
     $$("input[name=ch]").forEach(i => i.checked = ids.has(i.value));
+  });
+  // remembered choices (Back from a running quiz, reload)
+  if (v?.mode === "setup") {
+    const ch = new Set(v.ch || []), ty = new Set(v.ty || []);
+    $$("input[name=ch]").forEach(i => i.checked = ch.has(i.value));
+    $$("input[name=ty]").forEach(i => i.checked = ty.has(i.value));
+    const n = $(`input[name=n][value="${v.n}"]`); if (n) n.checked = true;
+    $("#weak").checked = !!v.weak;
+    if ($("#mins") && v.mins) $("#mins").value = v.mins;
+  }
+  S.viewState = () => ({
+    mode: "setup", ch: $$("input[name=ch]:checked").map(i => i.value), ty: $$("input[name=ty]:checked").map(i => i.value),
+    n: $("input[name=n]:checked")?.value, weak: $("#weak").checked, mins: $("#mins")?.value,
   });
   const pick = () => {
     const chs = new Set($$("input[name=ch]:checked").map(i => i.value));
@@ -628,20 +804,34 @@ function viewQuiz() {
     }
     return shuffle(pool.slice(0, n));
   };
-  $("#go").onclick = () => { const qs = pick(); if (qs.length) runQuiz(qs, false); else toast("No questions match"); };
+  $("#go").onclick = () => { const qs = pick(); if (qs.length) startRun(qs, false); else toast("No questions match"); };
   $("#sprint").onclick = () => {
     const qs = pick(); if (!qs.length) return toast("No questions match");
-    if (UNI()) return runQuiz(qs.slice(0, Math.max(10, Math.min(qs.length, ex.questions || 15))), true, (ex.minutes || 10) * 60);
+    if (UNI()) return startRun(qs.slice(0, Math.max(10, Math.min(qs.length, ex.questions || 15))), true, (ex.minutes || 10) * 60);
     const m = Math.max(1, Math.min(120, +$("#mins").value || 10));
     (S.prog.settings || (S.prog.settings = {})).challengeMin = m; saveProgress();
-    runQuiz(qs, true, m * 60);
+    startRun(qs, true, m * 60);
   };
 }
-function runQuiz(qs, sprint, seconds) {
-  let i = 0, right = 0, timerH = null, left = seconds;
+// st = saved state of a running quiz (snapshot); returns false when it can't be restored
+function runQuiz(qs, sprint, seconds, st) {
+  if (st) {
+    qs = (st.qids || []).map(id => S.qById[id]);
+    if (!qs.length || qs.some(q => !q)) return false;
+    ({ sprint, seconds } = st);
+  }
+  let i = st?.i || 0, right = st?.right || 0, timerH = null;
+  const endsAt = sprint ? st?.endsAt || Date.now() + seconds * 1000 : 0;   // timed runs keep running in real time
+  const secsLeft = () => Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
   const results = [];
   main.innerHTML = `<div class="qtop"><span id="qn" class="chip"></span><div class="bar-track"><div class="bar-fill" id="qbar"></div></div>${sprint ? `<span class="timer" id="timer"></span>` : ""}<button class="btn" id="quit">End</button></div><div id="qhost"></div><div class="row" id="qnav"></div>`;
   const host = $("#qhost"), nav = $("#qnav");
+  const make = (q, k, restore) => questionEl(q, {
+    number: k + 1, deferred: sprint, restore,
+    onDone: ok => { if (!sprint) { grade(q.id, ok ? "right" : "wrong"); if (ok) right++; nextBtn(); } },
+    onPick: () => nextBtn(),
+    onOverride: () => right++,
+  });
   const finishAll = () => {
     clearInterval(timerH); document.onkeydown = null;
     if (sprint) {
@@ -651,31 +841,20 @@ function runQuiz(qs, sprint, seconds) {
     const total = sprint ? qs.length : Math.max(1, results.filter(r => r.el.dataset.result).length);
     logRun(sprint ? "sprint" : "practice", right, total);
     const wrong = results.filter(r => sprint ? r.el.dataset.result !== "right" : r.el.dataset.result === "wrong");
-    main.innerHTML = `<div class="panel" style="text-align:center"><div class="score">${right} / ${total}</div>
-      <p class="muted">${Math.round(100 * right / total)}%${sprint ? ` · ${Math.floor((seconds - left) / 60)}:${String((seconds - left) % 60).padStart(2, "0")} used` : ""}</p>
-      <div class="row" style="justify-content:center"><a class="btn primary" href="#/${S.setId}/quiz" id="again">New quiz</a>${wrong.length ? `<button class="btn" id="retry">Retry the ${wrong.length} I missed</button>` : ""}</div></div>
-      ${wrong.length ? `<h2 style="margin-top:22px">Review</h2><div id="rev"></div>` : ""}`;
-    $("#again").onclick = e => { e.preventDefault(); viewQuiz(); };
-    if (wrong.length) {
-      $("#retry").onclick = () => runQuiz(shuffle(wrong.map(r => r.q)), false);
-      const rev = $("#rev");
-      wrong.forEach(r => { rev.appendChild(r.el); if (r.el._commit) r.el._commit(); else if (!r.el.dataset.result) { r.el.querySelector(".fb").innerHTML = ""; showFeedback(r.q, r.el.querySelector(".fb"), false, null, {}); } });
-    }
+    const res = { mode: "results", sprint, score: right, total, used: sprint ? seconds - secsLeft() : null,
+      missed: wrong.map(r => ({ id: r.q.id, ...r.el._snapshot() })) };
+    try { sessionStorage.setItem(lastResKey(), JSON.stringify(res)); } catch (e) {}
+    replaceHash(`#/${S.setId}/quiz/results`);   // same history entry: Back from here goes to the setup
+    renderResults(res);
   };
   const show = () => {
     if (i >= qs.length) return finishAll();
     $("#qn").textContent = `${i + 1} / ${qs.length}`;
     $("#qbar").style.width = `${100 * i / qs.length}%`;
-    const q = qs[i];
-    const el = questionEl(q, {
-      number: i + 1, deferred: sprint,
-      onDone: ok => { if (!sprint) { grade(q.id, ok ? "right" : "wrong"); if (ok) right++; nextBtn(); } },
-      onPick: () => nextBtn(),
-      onOverride: () => right++,
-    });
-    results.push({ q, el });
+    if (results.length <= i) results.push({ q: qs[i], el: make(qs[i], i) });
+    const el = results[i].el;
     host.innerHTML = ""; host.appendChild(el); nav.innerHTML = "";
-    el._focus?.();
+    if (el.dataset.result) nextBtn(); else el._focus?.();
   };
   const nextBtn = () => {
     nav.innerHTML = `<button class="btn primary" id="next">${i + 1 < qs.length ? "Next →" : "Finish"}</button><span class="small muted">Enter</span>`;
@@ -684,26 +863,54 @@ function runQuiz(qs, sprint, seconds) {
   };
   document.onkeydown = e => {
     if (e.target.tagName === "INPUT") return;
-    const el = results[results.length - 1]?.el;
+    const el = results[i]?.el;
     if (/^[1-6]$/.test(e.key)) el?._keys?.(+e.key - 1);
     else if (/^[a-f]$/i.test(e.key) && el?._keys) el._keys(e.key.toUpperCase().charCodeAt(0) - 65);
     else if (e.key === "Enter" && $("#next")) { e.preventDefault(); $("#next").click(); }
   };
   $("#quit").onclick = () => finishAll();
+  if (st) (st.answers || []).slice(0, qs.length).forEach((a, k) => results.push({ q: qs[k], el: make(qs[k], k, a?.result ? a : null) }));
+  S.viewState = () => ({ mode: "run", qids: qs.map(q => q.id), sprint, seconds, endsAt, i, right, answers: results.map(r => r.el._snapshot()) });
+  S.leave = () => clearInterval(timerH);
   if (sprint) {
+    if (!secsLeft()) { toast("Time is up!"); finishAll(); return; }
     const tick = () => {
       const t = $("#timer"); if (!t) return clearInterval(timerH);
+      const left = secsLeft();
       t.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
       t.classList.toggle("low", left <= 60);
-      if (left-- <= 0) { toast("Time is up!"); finishAll(); }
+      if (left <= 0) { toast("Time is up!"); finishAll(); }
     };
     tick(); timerH = setInterval(tick, 1000);
   }
   show();
 }
+// results page; res = {sprint, score, total, used (seconds, timed runs), missed: [{id, result, given, over}]}
+function renderResults(res) {
+  document.onkeydown = null;
+  const { score: right, total, sprint, used } = res;
+  const missed = (res.missed || []).filter(m => S.qById[m.id]);
+  main.innerHTML = `<div class="panel" style="text-align:center"><div class="score">${right} / ${total}</div>
+    <p class="muted">${Math.round(100 * right / total)}%${used != null ? ` · ${Math.floor(used / 60)}:${String(used % 60).padStart(2, "0")} used` : ""}</p>
+    <div class="row" style="justify-content:center"><a class="btn primary" href="#/${S.setId}/quiz">New quiz</a>${missed.length ? `<button class="btn" id="retry">Retry the ${missed.length} I missed</button>` : ""}</div></div>
+    ${missed.length ? `<h2 style="margin-top:22px">Review</h2><div id="rev"></div>` : ""}`;
+  const els = [];
+  if (missed.length) {
+    $("#retry").onclick = () => startRun(shuffle(missed.map(m => S.qById[m.id])), false);
+    const rev = $("#rev");
+    missed.forEach(m => {
+      const q = S.qById[m.id], el = questionEl(q, { deferred: sprint, restore: m.result ? m : null });
+      rev.appendChild(el);
+      if (el._commit) el._commit();
+      else if (!el.dataset.result) showFeedback(qv(q), $(".fb", el), false, null, {});
+      els.push({ id: m.id, el });
+    });
+  }
+  S.viewState = () => ({ ...res, missed: els.map(({ id, el }) => ({ id, ...el._snapshot() })) });
+}
 
 /* ---------- flashcards (concepts + questions, Leitner) ---------- */
-function viewCards() {
+function viewCards(arg, rest, snap) {
   const set = S.set;
   const all = [
     ...set.concepts.map(c => ({ key: "c:" + c.id, kind: "concept", c })),
@@ -711,6 +918,7 @@ function viewCards() {
   ];
   const BOX_NAMES = BOXES.map(b => b.name);
   let only = null; // study only this box (null = all)
+  let cur = null, curAhead = false; // the card on screen
   const help = `Cards move through 6 boxes. <b>Knew it</b> moves a card one box up, and it comes back later each time
     (${INTERVALS.slice(1).map(fmtInterval).join(" → ")}). <b>Partly</b> keeps it where it is. <b>Didn't know</b> sends it
     back to <i>${BOX_NAMES[1]}</i>. Quiz answers move cards too.<br><br>Due cards come first, starting with the lowest box,
@@ -753,7 +961,7 @@ function viewCards() {
       ${items.length ? `<ul class="boxitems">${items.map(x => {
         const c = P().cards?.[x.key];
         const stats = c ? `<span class="muted small">✓${c.right} ✗${c.wrong} · ${when(c.due)}</span>` : "";
-        if (x.kind === "concept") return `<li><a href="#/${S.setId}/learn/${x.c.id}">${mdi(T(x.c))}</a> ${showTr() && x.c.term_tr ? `<span class="small" style="color:var(--purple)">${mdi(x.c.term_tr)}</span>` : ""} ${stats}</li>`;
+        if (x.kind === "concept") return `<li><a href="#/${S.setId}/learn/${x.c.id}" data-peek="${x.c.id}">${mdi(T(x.c))}</a> ${showTr() && x.c.term_tr ? `<span class="small" style="color:var(--purple)">${mdi(x.c.term_tr)}</span>` : ""} ${stats}</li>`;
         const q = qv(x.q), ans = q.type === "mcq" ? mdi(q.options[q.answer]) : q.type === "multi" ? q.answer.map(k => mdi(q.options[k])).join(" · ") : q.type === "tf" ? TF(q.answer) : q.answer.map(esc).join(" · ");
         return `<li><details><summary>${md(q.q).replace(/^<p>|<\/p>$/g, "")} ${stats}</summary><div class="small" style="margin:6px 0 4px"><b>${ans}</b> — ${md(q.explanation).replace(/^<p>|<\/p>$/g, "")}</div></details></li>`;
       }).join("")}</ul>` : `<p class="muted" style="margin-top:10px">Empty.</p>`}</div>`;
@@ -779,13 +987,14 @@ function viewCards() {
     const cand = src.filter(x => rank(x) === lowest);
     showCard(cand[Math.floor(Math.random() * cand.length)], !due.length);
   };
-  const showCard = (x, ahead) => {
+  const showCard = (x, ahead, flipped) => {
     const fc = $("#fc");
+    cur = x; curAhead = ahead;
     let front, back;
     if (x.kind === "concept") {
       const c = cv(x.c);
       front = `<div class="small muted">Explain in your own words</div><div class="front">${mdi(c.term)}</div>${c.term_tr ? `<div class="en-term" style="color:var(--purple)">${mdi(c.term_tr)}</div>` : ""}`;
-      back = `<div class="def">${md(c.definition)}</div>${c.key_points?.length ? `<ul>${c.key_points.map(k => `<li>${md(k).replace(/^<p>|<\/p>$/g, "")}</li>`).join("")}</ul>` : ""}<a href="#/${S.setId}/learn/${c.id}" class="small">Open full concept</a>`;
+      back = `<div class="def">${md(c.definition)}</div>${c.key_points?.length ? `<ul>${c.key_points.map(k => `<li>${md(k).replace(/^<p>|<\/p>$/g, "")}</li>`).join("")}</ul>` : ""}<a href="#/${S.setId}/learn/${c.id}" data-peek="${c.id}" class="small">Open concept</a>`;
     } else {
       const q = qv(x.q);
       front = `<div class="front">${mdi(q.q)}</div>${q.q_tr ? `<div class="prompt-en" style="color:var(--purple);font-style:italic">${mdi(q.q_tr)}</div>` : ""}`;
@@ -798,7 +1007,8 @@ function viewCards() {
       <p class="small muted hint" style="margin-top:14px">Click or press Space to flip</p></div>
       <div class="grade" hidden><button class="btn bad" data-r="wrong">Didn't know (1)</button><button class="btn mid" data-r="hard">Partly (2)</button><button class="btn good" data-r="right">Knew it (3)</button></div>`;
     const flip = () => { $(".back", fc).hidden = false; $(".hint", fc).hidden = true; $(".grade", fc).hidden = false; };
-    $("#flip").onclick = e => { if (e.target.tagName !== "A") flip(); };
+    $("#flip").onclick = e => { if (!e.target.closest("a")) flip(); };
+    if (flipped) flip();
     $$(".grade .btn", fc).forEach(b => b.onclick = () => { grade(x.key, b.dataset.r); refresh(); next(); });
     document.onkeydown = e => {
       if (e.code === "Space") { e.preventDefault(); flip(); }
@@ -806,7 +1016,18 @@ function viewCards() {
     };
   };
   $$("input[name=fk]").forEach(r => r.onchange = () => { $("#boxlist").innerHTML = ""; $$(".boxes .b").forEach(b => b.dataset.open = ""); refresh(); next(); });
-  refresh(); next();
+  // remembered state: concepts / questions / both, open box list, "study only box N", current card, flipped or not
+  const v = snap?.view;
+  S.viewState = () => ({ fk: $("input[name=fk]:checked").value, open: $(".boxes .b[data-open='1']")?.dataset.b ?? null,
+    only, cur: cur?.key, ahead: curAhead, flipped: !!$("#fc .back") && !$("#fc .back").hidden });
+  if (v) {
+    const r = $(`input[name=fk][value="${v.fk}"]`); if (r) r.checked = true;
+    if (v.only != null && BOXES[v.only]) only = +v.only;
+  }
+  refresh();
+  const x = v && all.find(y => y.key === v.cur);
+  if (x && kindPool().includes(x)) showCard(x, !!v.ahead, !!v.flipped); else next();
+  if (v?.open != null && BOXES[v.open]) showList(+v.open);
 }
 /* ---------- duel: which of two easily-confused concepts does a statement describe? ---------- */
 function maskTerms(text, ...concepts) {
@@ -862,7 +1083,7 @@ function viewDuel() {
 }
 
 /* ---------- glossary ---------- */
-function viewGlossary() {
+function viewGlossary(arg, rest, snap) {
   const rows = [
     ...(S.set.glossary || []).map(g => ({ term: g.term || "", tr: g.tr || "", note: g.note || "" })),
     ...S.set.concepts.map(c => ({ term: c.term, tr: c.term_tr || "", note: c.definition, id: c.id })),
@@ -873,14 +1094,24 @@ function viewGlossary() {
   main.innerHTML = `<h2 style="margin-bottom:6px">Glossary</h2><p class="small muted">${intro}</p>
     <input class="search" id="gq" placeholder="${two ? `Search in ${esc(langName(mat))} or ${esc(langName(exp))}…` : "Search terms…"}">
     <table class="gl"><thead><tr><th>${two ? esc(nativeName(mat)) : "Term"}</th>${two ? `<th>${esc(nativeName(exp))}</th>` : ""}<th>Note</th></tr></thead><tbody>${rows.map(r =>
-      `<tr data-s="${esc(norm(r.term + " " + r.tr + " " + r.note))}"><td>${r.id ? `<a href="#/${S.setId}/learn/${r.id}">${esc(r.term)}</a>` : esc(r.term)}</td>${two ? `<td>${esc(r.tr)}</td>` : ""}<td class="small">${md(r.note).replace(/^<p>|<\/p>$/g, "")}</td></tr>`).join("")}</tbody></table>`;
+      `<tr data-s="${esc(norm(r.term + " " + r.tr + " " + r.note))}"><td>${r.id ? `<a href="#/${S.setId}/learn/${r.id}" data-peek="${r.id}">${esc(r.term)}</a>` : esc(r.term)}</td>${two ? `<td>${esc(r.tr)}</td>` : ""}<td class="small">${md(r.note).replace(/^<p>|<\/p>$/g, "")}</td></tr>`).join("")}</tbody></table>`;
   $("#gq").addEventListener("input", e => { const q = norm(e.target.value); $$("tbody tr").forEach(tr => tr.hidden = !!q && !tr.dataset.s.includes(q)); });
+  if (snap?.view?.q) { $("#gq").value = snap.view.q; $("#gq").dispatchEvent(new Event("input")); }
   $("#gq").focus({ preventScroll: true });
+  S.viewState = () => ({ q: $("#gq").value });
 }
 
-/* ---------- concept map (layered by dependencies) ---------- */
-function viewMap() {
+/* ---------- concept map (layered by dependencies) ----------
+   URL: #/<set>/map/<chapterId|all>/<conceptId?>. Picking a chapter only replaces the URL (no new history entry);
+   without a chapter in the URL the last one picked (settings.mapChapter) is used, else the first chapter. */
+function viewMap(arg, rest, snap) {
   const set = S.set;
+  const toCh = v => v === "all" ? "" : S.chapters[v] ? v : null;
+  let chId = toCh(arg);
+  if (chId == null) {
+    chId = toCh(settings().mapChapter) ?? (set.chapters[0]?.id || "");
+    replaceHash(`#/${S.setId}/map/${chId || "all"}`);
+  }
   main.innerHTML = `<div class="row viewhead" style="margin-bottom:4px"><h2 style="margin:0">Concept map</h2><span class="spacer"></span>
     <select id="mch" class="chip" style="padding:6px 10px"><option value="">All chapters</option>${(() => {
       const opt = c => `<option value="${c.id}">${esc(chT(c))}</option>`;
@@ -927,9 +1158,17 @@ function viewMap() {
       g.onmouseleave = () => $$("#mw .edge").forEach(e => e.classList.remove("hl"));
     });
   };
-  $("#mch").onchange = e => draw(e.target.value);
-  draw(set.chapters[0]?.id || "");
-  $("#mch").value = set.chapters[0]?.id || "";
+  $("#mch").onchange = e => {
+    const v = e.target.value;
+    (P().settings || (P().settings = {})).mapChapter = v || "all"; saveProgress();
+    replaceHash(`#/${S.setId}/map/${v || "all"}`);
+    draw(v);
+  };
+  draw(chId);
+  $("#mch").value = chId;
+  const mw = $("#mw");
+  if (snap?.view) { mw.scrollLeft = snap.view.x || 0; mw.scrollTop = snap.view.y || 0; }
+  S.viewState = () => ({ x: mw.scrollLeft, y: mw.scrollTop });
 }
 
 const syncHdr = () => document.documentElement.style.setProperty("--hdr", $("header.top").offsetHeight + "px");
