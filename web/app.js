@@ -191,7 +191,7 @@ function initHelp() {
     open.forEach(h => show(h, false)); e.stopPropagation();
   }, true);
 }
-function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, 1800); }
+function toast(msg, ms = 1800) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
 // lenient comparison form for search and short answers: lower case, no diacritics, letters/digits of ANY script kept
 const FOLD = { "đ": "dj", "ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "þ": "th", "ı": "i" };
 function norm(s) {
@@ -528,7 +528,7 @@ function viewLearn(conceptId, rest, snap) {
         <summary><span>${esc(s.title)}</span><span class="cnt small muted"></span></summary>${s.chapters.map(chBlock).join("")}</details>`).join("")
     : set.chapters.map(chBlock).join("");
   main.innerHTML = `<div class="learn">
-    <aside class="panel side"><input id="find" placeholder="Search concepts…">${side}</aside>
+    <aside class="panel side"><input id="find" placeholder="Search concepts…"><button class="btn xbtn" id="xopen" title="The theory as one HTML file, to read offline (e.g. on a phone)">⬇ Download theory</button>${side}</aside>
     <article id="cview"></article></div>`;
   updateSecCounts();
   $$(".side details.sec").forEach(d => d.addEventListener("toggle", () => {
@@ -548,6 +548,7 @@ function viewLearn(conceptId, rest, snap) {
       if (q && any) d.open = true;
     });
   });
+  $("#xopen").onclick = openExport;
   renderConcept(cur);
   const sideEl = $(".side");
   if (snap?.view) sideEl.scrollTop = snap.view.side || 0;
@@ -556,8 +557,9 @@ function viewLearn(conceptId, rest, snap) {
 }
 /* The body of a concept, as on the Learn page: used by Learn and the peek drawer.
    opts.head = false leaves out the chapter line and the term (the drawer has them in its header);
-   opts.linkTo(id) = href of a concept link; opts.peek = false makes those links plain navigation. */
-function conceptHTML(c0, { head = true, linkTo = id => `#/${S.setId}/learn/${id}`, peek = true } = {}) {
+   opts.linkTo(id) = href of a concept link; opts.peek = false makes those links plain navigation;
+   opts.figures = false leaves out the figures (theory export). */
+function conceptHTML(c0, { head = true, linkTo = id => `#/${S.setId}/learn/${id}`, peek = true, figures = true } = {}) {
   const c = cv(c0);
   const ch = S.chapters[c.chapter];
   const deps = (c.depends_on || []).map(id => S.byId[id]).filter(Boolean);
@@ -569,7 +571,7 @@ function conceptHTML(c0, { head = true, linkTo = id => `#/${S.setId}/learn/${id}
     ${md(c.explanation)}
     ${c.formula ? `<h3>Formula</h3>${/\$/.test(c.formula) ? `<div class="formula">${md(c.formula)}</div>` : `<pre>${esc(c.formula)}</pre>`}` : ""}
     ${c.steps?.length ? `<h3>Steps</h3><ol>${c.steps.map(s => `<li>${md(s).replace(/^<p>|<\/p>$/g, "")}</li>`).join("")}</ol>` : ""}
-    ${(c.figures || []).map(f => `<figure><img src="/sets/${S.setId}/${esc(f.src)}" alt="${esc(f.caption || "")}" loading="lazy"><figcaption>${md(f.caption).replace(/^<p>|<\/p>$/g, "")}</figcaption></figure>`).join("")}
+    ${(figures ? c.figures || [] : []).map(f => `<figure><img src="/sets/${S.setId}/${esc(f.src)}" alt="${esc(f.caption || "")}" loading="lazy"><figcaption>${md(f.caption).replace(/^<p>|<\/p>$/g, "")}</figcaption></figure>`).join("")}
     ${c.key_points?.length ? `<div class="box key"><h4>${LBL().key}</h4><ul>${c.key_points.map(k => `<li>${md(k).replace(/^<p>|<\/p>$/g, "")}</li>`).join("")}</ul></div>` : ""}
     ${c.example ? `<div class="box ex"><h4>Example</h4>${md(c.example)}</div>` : ""}
     ${(c.confused_with || []).map(v => S.byId[v.id] ? `<div class="box vs"><h4>Don't confuse with: ${link(v.id, mdi(T(S.byId[v.id])))}</h4>${md(v.difference)}</div>` : "").join("")}
@@ -1115,6 +1117,276 @@ function viewGlossary(arg, rest, snap) {
   if (snap?.view?.q) { $("#gq").value = snap.view.q; $("#gq").dispatchEvent(new Event("input")); }
   $("#gq").focus({ preventScroll: true });
   S.viewState = () => ({ q: $("#gq").value });
+}
+
+/* ---------- theory export: the theory as one self-contained HTML file (read it offline, e.g. on a phone) ----------
+   Built in the browser: CSS, KaTeX fonts and figures are inlined as data URLs; the file has no JavaScript, so it also
+   opens in phone file viewers that block scripts. Learn's conceptHTML() renders the concepts. */
+const XP = { css: null, blobs: new Map() };
+function dataURL(blob, type) {
+  return new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(type ? r.result.replace(/^data:[^;,]*/, "data:" + type) : r.result);
+    r.onerror = () => no(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+// fetched once per page load; null when it can't be loaded
+async function fetchBlob(url) {
+  if (!XP.blobs.has(url)) XP.blobs.set(url, fetch(url).then(r => r.ok ? r.blob() : null).catch(() => null));
+  return XP.blobs.get(url);
+}
+const mb = n => (n / 1048576).toFixed(1) + " MB";
+// KaTeX's stylesheet with only the woff2 fonts (the only ones vendored), as data URLs (~300 KB)
+async function katexCSS() {
+  if (XP.css) return XP.css;
+  const css = await (await fetch("/web/vendor/katex/katex.min.css")).text();
+  const fonts = {};
+  await Promise.all([...new Set([...css.matchAll(/url\(fonts\/([\w-]+\.woff2)\)/g)].map(m => m[1]))].map(async f => {
+    const b = await fetchBlob("/web/vendor/katex/fonts/" + f);
+    fonts[f] = b && await dataURL(b, "font/woff2");
+  }));
+  return XP.css = css.replace(/src:url\(fonts\/([\w-]+\.woff2)\)[^;}]*/g, (_, f) => fonts[f] ? `src:url(${fonts[f]}) format("woff2")` : "");
+}
+// render with language mode `mode` without touching the top-bar setting
+function withLang(mode, fn) {
+  if (!hasSwitch()) return fn();
+  const p = P(), created = !p.settings, st = p.settings || (p.settings = {}), had = "lang" in st, old = st.lang;
+  st.lang = mode;
+  try { return fn(); }
+  finally { if (created) delete p.settings; else if (had) st.lang = old; else delete st.lang; }
+}
+const fmtDate = d => new Date(d + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+// the <body> content; o = { chapters: Set of chapter ids, figures, glossary }; call inside withLang()
+function exportBody(o) {
+  const set = S.set, tr = TR(), { mat, exp } = setLangs();
+  const chs = set.chapters.filter(ch => o.chapters.has(ch.id));
+  const csOf = ch => set.concepts.filter(c => c.chapter === ch.id);
+  const inFile = new Set(chs.flatMap(csOf).map(c => c.id));
+  const secs = sectionsOf(set).map(s => ({ ...s, chapters: s.chapters.filter(ch => o.chapters.has(ch.id)) })).filter(s => s.chapters.length);
+  const groups = secs.length ? secs : [{ title: "", chapters: chs }];
+  const title = tr ? set.title_tr || set.title : set.title;
+  const ex = set.exam || {};
+  const trLine = t => showTr() && !tr && t ? `<div class="tr">${esc(t)}</div>` : "";
+  let h = `<header id="top"><h1>${esc(title)}</h1>${trLine(set.title_tr)}
+    ${set.subject ? `<p class="muted">${esc(set.subject)}</p>` : ""}
+    ${ex.date ? `<p><b>Exam:</b> ${ex.name ? esc(ex.name) + " · " : ""}${fmtDate(ex.date)}</p>` : ""}
+    <p class="muted small">Exported ${fmtDate(today())}</p></header>`;
+  h += `<nav class="toc"><h2>Contents</h2>${groups.map(g => `${g.title ? `<h3>${esc(g.title)}</h3>` : ""}<ol>${g.chapters.map(ch =>
+    `<li><a href="#ch-${ch.id}"><b>${esc(chT(ch))}</b></a><ul>${csOf(ch).map(c => `<li><a href="#c-${c.id}">${mdi(T(c))}</a></li>`).join("")}</ul></li>`).join("")}</ol>`).join("")}
+    ${o.glossary ? `<p><a href="#glossary"><b>Glossary</b></a></p>` : ""}</nav>`;
+  for (const g of groups) {
+    if (g.title) h += `<div class="sec">${esc(g.title)}</div>`;
+    for (const ch of g.chapters) {
+      const sum = trf(ch, "summary");
+      h += `<section class="chap" id="ch-${ch.id}"><h2>${esc(chT(ch))}</h2>${trLine(ch.title_tr)}${sum ? `<div class="sum">${md(sum)}</div>` : ""}</section>`;
+      for (const c of csOf(ch)) h += `<article class="concept" id="c-${c.id}">${conceptHTML(c, { peek: false, figures: o.figures })}<p class="up"><a href="#top">↑ contents</a></p></article>`;
+    }
+  }
+  if (o.glossary) {
+    // like the Glossary view; "material only" leaves out the translation column
+    const two = mat !== exp && L() !== "mat";
+    const rows = [
+      ...(set.glossary || []).map(g => ({ term: g.term || "", tr: g.tr || "", note: trf(g, "note") || "" })),
+      ...set.concepts.map(c => ({ term: c.term, tr: c.term_tr || "", note: trf(c, "definition"), id: c.id })),
+    ].sort((a, b) => a.term.localeCompare(b.term, mat));
+    h += `<section id="glossary"><h2>Glossary</h2><div class="tbl"><table><thead><tr><th>${two ? esc(nativeName(mat)) : "Term"}</th>${two ? `<th>${esc(nativeName(exp))}</th>` : ""}<th>Note</th></tr></thead><tbody>${rows.map(r =>
+      `<tr><td>${r.id ? `<a href="#/${S.setId}/learn/${r.id}">${esc(r.term)}</a>` : esc(r.term)}</td>${two ? `<td>${esc(r.tr)}</td>` : ""}<td>${mdi(r.note)}</td></tr>`).join("")}</tbody></table></div>
+      <p class="up"><a href="#top">↑ contents</a></p></section>`;
+  }
+  // concept links (conceptHTML, [[id]] in text, glossary): an anchor when the concept is in the file, plain text otherwise
+  return h.replace(/<a href="#\/[^/"]+\/learn\/([A-Za-z0-9_\-]+)"[^>]*>([\s\S]*?)<\/a>/g,
+    (_, id, inner) => inFile.has(id) ? `<a href="#c-${id}">${inner}</a>` : `<span class="nolink">${inner}</span>`);
+}
+async function buildExport(o) {
+  let body = withLang(o.lang, () => exportBody(o));
+  const srcs = [...new Set([...body.matchAll(/<img src="(\/sets\/[^"]+)"/g)].map(m => m[1]))];
+  const data = {};
+  await Promise.all(srcs.map(async s => {
+    const b = await fetchBlob(s.replace(/&amp;/g, "&"));
+    data[s] = b && await dataURL(b);
+  }));
+  body = body.replace(/<img src="(\/sets\/[^"]+)"([^>]*)>/g, (_, s, rest) =>
+    data[s] ? `<img src="${data[s]}"${rest.replace(/ loading="lazy"/, "")}>` : `<p class="muted small">[figure not available]</p>`);
+  const math = /class="katex/.test(body) ? `<style>${await katexCSS()}</style>` : "";
+  const { mat, exp } = setLangs(), tr = o.lang === "tr" && hasSwitch();
+  const title = tr ? S.set.title_tr || S.set.title : S.set.title;
+  return `<!DOCTYPE html>
+<html lang="${tr ? exp : mat}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(plain(title))}</title>
+${math}<style>${EXPORT_CSS}</style>
+</head>
+<body><main>
+${body}
+</main></body>
+</html>
+`;
+}
+// compact stylesheet of the exported file: phone-readable, the app's box colours, dark mode, print
+const EXPORT_CSS = `
+:root{--bg:#fff;--fg:#1b2130;--muted:#5d6678;--line:#d9dde5;--sunk:#eceef3;--accent:#1f5fbf;--accent-soft:#e3ecfa;
+--ok:#0f8a4a;--ok-soft:#dff3e8;--bad:#b3261e;--bad-soft:#fbe5e3;--warn:#a86400;--warn-soft:#fbf0de;--purple:#7a4fd0;--purple-soft:#efe8fb;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#12151b;--fg:#e4e8ef;--muted:#9aa3b3;--line:#323a48;--sunk:#232935;--accent:#7aa7ef;--accent-soft:#1f2c44;
+--ok:#5fd394;--ok-soft:#15301f;--bad:#f08a80;--bad-soft:#3a1d1b;--warn:#e8a94a;--warn-soft:#33280f;--purple:#b597f0;--purple-soft:#2a2340}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-wrap:break-word}
+main{max-width:720px;margin:0 auto;padding:20px 16px 60px}
+a{color:var(--accent)}
+h1,h2,h3{line-height:1.25}
+h1{font-size:1.7rem;margin:0 0 6px}
+h2{font-size:1.35rem;margin:0 0 8px}
+h3{font-size:1.05rem;margin:20px 0 6px}
+p{margin:0 0 10px}
+ul,ol{margin:4px 0 10px;padding-left:22px}
+li{margin:3px 0}
+li.sub{margin-left:20px;list-style:circle}
+.muted{color:var(--muted)}
+.small{font-size:.86rem}
+.tr{color:var(--purple);font-weight:600}
+header{padding-bottom:14px;border-bottom:1px solid var(--line);margin-bottom:20px}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.86em;background:var(--sunk);padding:1px 5px;border-radius:4px}
+pre{font-family:ui-monospace,Consolas,monospace;font-size:.82rem;background:var(--sunk);padding:10px 12px;border-radius:8px;overflow-x:auto;margin:8px 0}
+pre code{background:none;padding:0}
+.toc ol{padding-left:24px}
+.toc ol>li{margin:8px 0}
+.toc ul{padding-left:18px;font-size:.92rem}
+.toc ul li{margin:1px 0}
+.toc a{text-decoration:none}
+.sec{margin:36px 0 0;padding:8px 12px;border-radius:8px;background:var(--sunk);font-weight:800;font-size:.85rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.chap{margin:32px 0 8px;padding-top:14px;border-top:3px solid var(--accent)}
+.sum{color:var(--muted)}
+.concept{margin:20px 0;padding:18px 0 6px;border-top:1px solid var(--line)}
+.concept .terms{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;margin-bottom:4px}
+.concept h1{font-size:1.4rem;margin:0}
+.en-term{color:var(--purple);font-weight:600}
+.def{font-size:1.05rem;border-left:4px solid var(--accent);padding:10px 14px;background:var(--accent-soft);border-radius:0 8px 8px 0;margin:12px 0 16px}
+.def p:last-child,.box p:last-child{margin-bottom:0}
+.box{border-radius:8px;padding:12px 14px;margin:16px 0}
+.box h4{margin:0 0 4px;font-size:.74rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase}
+.box.key{background:var(--ok-soft)}.box.key h4{color:var(--ok)}
+.box.pit{background:var(--bad-soft)}.box.pit h4{color:var(--bad)}
+.box.amb{background:var(--warn-soft)}.box.amb h4{color:var(--warn)}
+.box.ex{background:var(--sunk)}.box.ex h4{color:var(--muted)}
+.box.vs{background:var(--purple-soft)}.box.vs h4{color:var(--purple)}
+.links{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
+.links a,.links .nolink{font-size:.88rem;border:1px solid var(--line);padding:2px 9px;border-radius:999px;text-decoration:none;color:var(--fg)}
+.links .nolink{color:var(--muted);border-style:dashed}
+figure{margin:18px 0;border:1px solid var(--line);border-radius:8px;padding:8px}
+figure img{max-width:100%;height:auto;display:block;margin:0 auto;border-radius:4px;background:#fff}
+figcaption{font-size:.85rem;color:var(--muted);margin-top:6px;text-align:center}
+.src{font-family:ui-monospace,Consolas,monospace;font-size:.76rem;color:var(--muted)}
+.formula{background:var(--sunk);border-radius:8px;padding:4px 12px;margin:8px 0;overflow-x:auto}
+.katex-display{margin:.6em 0;overflow-x:auto;overflow-y:hidden;padding:2px 0}
+.def,.box{overflow-x:auto}
+.up{text-align:right;font-size:.85rem;margin:6px 0 0}
+.up a{text-decoration:none}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.92rem}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:var(--sunk)}
+#glossary{margin-top:36px;padding-top:14px;border-top:3px solid var(--accent)}
+@media print{
+  body{font-size:11pt}main{max-width:none;padding:0}.up{display:none}
+  .chap,.sec,#glossary{break-after:avoid}figure,.box{break-inside:avoid}
+  a{color:inherit;text-decoration:none}
+}`;
+function openExport() {
+  if ($("#xdlg")) return;
+  const set = S.set, secs = sectionsOf(set);
+  const nCon = ch => set.concepts.filter(c => c.chapter === ch.id).length;
+  const box = ch => `<label><input type="checkbox" name="xch" value="${ch.id}" checked> ${esc(chT(ch))} <span class="muted small">(${nCon(ch)})</span></label>`;
+  const chapterBoxes = secs.length
+    ? secs.map(s => `<div class="secgroup"><div class="sechead">${esc(s.title)}</div><div class="cols">${s.chapters.map(box).join("")}</div></div>`).join("")
+    : `<div class="cols">${set.chapters.map(box).join("")}</div>`;
+  const anyFig = set.concepts.some(c => c.figures?.length), gl = !!set.glossary?.length;
+  const { mat, exp } = setLangs(), M = mat.toUpperCase();
+  const langs = [["both", `${M} + ${exp.toUpperCase()}`], ["mat", `${M} only`], ["tr", nativeName(exp)]];
+  const d = document.createElement("div");
+  d.id = "xdlg"; d.className = "modal";
+  d.innerHTML = `<div class="modal-dim"></div>
+    <div class="panel setup modal-panel" role="dialog" aria-modal="true" aria-labelledby="xh">
+    <h2 id="xh">Download theory</h2>
+    <p class="small muted">One HTML file with the theory: no app needed, works offline. Copy it to your phone (cable, cloud drive, a message to yourself) and open it in any browser.</p>
+    <fieldset><legend>Chapters</legend>${chapterBoxes}
+      <div class="row small" style="margin-top:6px"><a id="xall">all</a><a id="xnone">none</a></div></fieldset>
+    ${anyFig || gl ? `<fieldset><legend>Include</legend><div class="row">
+      ${anyFig ? `<label id="xfigrow"><input type="checkbox" id="xfig" checked> figures <span class="muted small" id="xfigsz"></span></label>` : ""}
+      ${gl ? `<label><input type="checkbox" id="xgl" checked> glossary</label>` : ""}</div></fieldset>` : ""}
+    ${hasSwitch() ? `<fieldset><legend>Language</legend><div class="row">${langs.map(([v, t]) =>
+      `<label><input type="radio" name="xlang" value="${v}"${L() === v ? " checked" : ""}> ${esc(t)}</label>`).join("")}</div></fieldset>` : ""}
+    <div class="row"><button class="btn primary" id="xgo">Download</button><button class="btn" id="xcancel">Cancel</button>
+      <span class="spacer"></span><span class="small muted" id="xinfo"></span></div>
+    </div>`;
+  document.body.appendChild(d);
+  const prevFocus = document.activeElement;
+  const picked = () => new Set($$("input[name=xch]:checked", d).map(i => i.value));
+  let busy = false, figRun = 0;
+  const close = () => {
+    if (busy) return;
+    d.remove();
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("hashchange", close);
+    prevFocus?.focus?.({ preventScroll: true });
+  };
+  function onKey(e) {
+    if (e.key === "Escape") { e.preventDefault(); close(); }
+    else if (e.key === "Tab") {   // keep focus inside the dialog
+      const f = $$("input,button,a", d).filter(x => !x.disabled && x.offsetParent);
+      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f.at(-1).focus(); }
+      else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0].focus(); }
+    }
+    e.stopPropagation();
+  }
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("hashchange", close);
+  // figures row: hidden when the chosen chapters have none, otherwise "27 images, ~1.8 MB"
+  const update = async () => {
+    const ids = picked();
+    $("#xgo", d).disabled = !ids.size;
+    $("#xinfo", d).textContent = ids.size ? "" : "Pick at least one chapter.";
+    if (!anyFig) return;
+    const figs = [...new Set(set.concepts.filter(c => ids.has(c.chapter)).flatMap(c => (c.figures || []).map(f => f.src)))];
+    $("#xfigrow", d).hidden = !figs.length;
+    if (!figs.length) return;
+    const run = ++figRun, n = `${figs.length} image${figs.length === 1 ? "" : "s"}`;
+    $("#xfigsz", d).textContent = `(${n})`;
+    const blobs = await Promise.all(figs.map(src => fetchBlob(`/sets/${S.setId}/${src}`)));
+    if (run === figRun) $("#xfigsz", d).textContent = `(${n}, ~${mb(blobs.reduce((a, b) => a + (b?.size || 0), 0) * 4 / 3)})`;
+  };
+  $$("input[name=xch]", d).forEach(i => i.onchange = update);
+  $("#xall", d).onclick = () => { $$("input[name=xch]", d).forEach(i => i.checked = true); update(); };
+  $("#xnone", d).onclick = () => { $$("input[name=xch]", d).forEach(i => i.checked = false); update(); };
+  $(".modal-dim", d).onclick = close;
+  $("#xcancel", d).onclick = close;
+  $("#xgo", d).onclick = async () => {
+    const o = {
+      chapters: picked(), figures: anyFig && $("#xfig", d).checked, glossary: gl && $("#xgl", d).checked,
+      lang: $("input[name=xlang]:checked", d)?.value || L(),
+    };
+    const go = $("#xgo", d);
+    busy = true; go.disabled = true; go.textContent = "Building…";
+    try {
+      const html = await buildExport(o);
+      const blob = new Blob([html], { type: "text/html" });
+      const name = `${S.setId}-theory${hasSwitch() && o.lang === "tr" ? "-" + exp : ""}.html`;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      busy = false; close();
+      if (blob.size > 10 * 1048576) toast(`${name} is ${mb(blob.size)}: large for a phone. Try fewer chapters or no figures.`, 6000);
+      else toast(`Downloaded ${name} (${mb(blob.size)})`, 3000);
+    } catch (e) {
+      busy = false; go.disabled = false; go.textContent = "Download";
+      $("#xinfo", d).textContent = "Export failed: " + e.message;
+    }
+  };
+  update();
+  $("#xgo", d).focus();
 }
 
 /* ---------- graphs: layered left-to-right layout + SVG drawing (main map and prerequisite graph) ---------- */
