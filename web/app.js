@@ -248,8 +248,6 @@ function renderStreak() {
   const days = n => `${n} day${n > 1 ? "s" : ""}`;
   const o = S.overall, el = $("#streak");
   if (alive(o)) { el.hidden = false; el.textContent = `🔥 ${days(o.count)}`; } else el.hidden = true;
-  const st = S.setId ? S.prog?.streak : null, se = $("#setStreak");
-  if (st && st.count) { se.hidden = false; se.textContent = `🔥 ${st.count}`; se.title = `This set: ${days(st.count)} in a row`; } else se.hidden = true;
 }
 // Leitner boxes 0..5: 0 = new. Intervals (minutes) until the card is due again.
 const INTERVALS = [0, 5, 30, 60 * 12, 60 * 24 * 2, 60 * 24 * 5];
@@ -344,7 +342,7 @@ async function route() {
   if (!snap) sc.scrollTop = 0;
   document.onkeydown = null;
   if (!setId) {
-    S.set = null; S.setId = null; $("#tabs").hidden = true; $("#lang").hidden = true; $("#setTitle").textContent = ""; renderStreak();
+    S.set = null; S.setId = null; $("#tabs").hidden = true; $("#lang").hidden = true; $("#langHelp").hidden = true; $("#setTitle").textContent = ""; renderStreak();
     await loadSets(); viewHome();
   } else {
     if (!(await openSet(setId))) return;
@@ -454,6 +452,33 @@ function syncLang() {
     sel.options[0].textContent = `${M} + ${exp.toUpperCase()}`; sel.options[1].textContent = `${M} only`; sel.options[2].textContent = nativeName(exp);
     sel.value = L();
   }
+  const help = $("#langHelp");
+  help.hidden = fixed;
+  help.innerHTML = fixed ? "" : helpHTML(langHelpBody(), "What the language switch translates");
+}
+// the ⓘ next to the language switch: what each mode does and what THIS set has translated
+function langHelpBody() {
+  const set = S.set, { mat, exp } = setLangs(), M = mat.toUpperCase(), Mn = esc(langName(mat)), En = esc(langName(exp));
+  const has = v => v != null && v !== "" && !(Array.isArray(v) && !v.length);
+  const qOpt = set.questions.filter(q => q.options?.length);
+  // [what, items that have the original, items that also have the translation]
+  const parts = [
+    ["concept names", set.concepts, set.concepts.filter(c => has(c.term_tr))],
+    ["chapter titles", set.chapters, set.chapters.filter(ch => has(ch.title_tr))],
+    ["definitions", set.concepts.filter(c => has(c.definition)), set.concepts.filter(c => has(c.definition_tr))],
+    ["algorithm steps", set.concepts.filter(c => has(c.steps)), set.concepts.filter(c => has(c.steps_tr))],
+    ["questions", set.questions, set.questions.filter(q => has(q.q_tr))],
+    ["answer options", qOpt, qOpt.filter(q => has(q.options_tr))],
+  ].filter(([, all]) => all.length);
+  const done = parts.filter(([, all, tr]) => tr.length).map(([w, all, tr]) => tr.length === all.length ? w : `${w} (${tr.length} of ${all.length})`);
+  const none = parts.filter(([, , tr]) => !tr.length).map(([w]) => w);
+  return `<b>${M} + ${exp.toUpperCase()}</b>: ${Mn}, with the ${En} translation in small purple text under names and questions.<br>
+    <b>${M} only</b>: like the real test, no translation lines anywhere (the Glossary keeps both columns).<br>
+    <b>${esc(nativeName(exp))}</b>: uses this set's ${En} translations; text without one stays as written.
+    <p style="margin:8px 0 0"><b>Translated in this set:</b> ${done.length ? done.join(", ") : "nothing yet"}.</p>
+    ${none.length ? `<p style="margin:4px 0 0"><b>Not translated</b> (the same in every mode): ${none.join(", ")}.</p>` : ""}
+    <p style="margin:4px 0 0">Explanations are written in ${En} only, so they look the same in every mode.
+    Short answers in either language count.</p>`;
 }
 $("#lang").addEventListener("change", e => {
   if (!S.prog) return;

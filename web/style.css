@@ -235,7 +235,6 @@ select.chip{appearance:auto;padding:4px 8px}
 .side details.sec>summary>span:first-child{flex:1}
 .setup .secgroup+.secgroup{margin-top:10px}
 .setup .sechead{font-weight:700;font-size:.8rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:2px 0 4px}
-.setstreak{color:var(--muted);font-size:.82rem;white-space:nowrap;margin-left:-8px}
 /* peek drawer (openPeek in app.js): a concept over the current page, below the header */
 #peek{position:fixed;top:var(--hdr,56px);left:0;right:0;bottom:0;z-index:40}
 .peek-dim{position:absolute;inset:0;background:rgba(10,14,22,.36)}
@@ -259,3 +258,5 @@ select.chip{appearance:auto;padding:4px 8px}
 .modal-panel{position:relative;width:min(760px,100%);max-height:calc(100vh - 32px);overflow-y:auto;box-shadow:0 16px 40px rgba(0,0,0,.25)}
 .modal-panel h2{margin-bottom:6px}
 .modal-panel>p{margin-bottom:14px}
+.hdr-right .help{margin-left:0}
+.hdr-right .help-pop{width:min(420px,90vw)}
