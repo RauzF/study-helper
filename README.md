@@ -53,7 +53,8 @@ To reset progress for a set: delete `progress/<set-id>.json`.
 
 Copyright (c) 2026 Maksym Khilskyi.
 
-The app code (`app.py`, `web/`, `tools/`, `start.bat`) and the demo set are licensed under the
+The app code (`app.py`, `web/`, `tools/`, `start.bat`), the Claude skill (`theory-study-sets.skill`) and the
+demo set are licensed under the
 [PolyForm Noncommercial License 1.0.0](LICENSE.md): you may use, change and share them for any
 **non-commercial** purpose (personal use, study, research, schools, non-profits). Commercial use needs
 written permission from the author.
