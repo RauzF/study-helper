@@ -335,7 +335,7 @@ function replaceHash(hash) { history.replaceState(history.state, "", hash); }
 async function route() {
   closePeek();
   saveSnap();
-  S.leave?.(); S.leave = null; S.viewState = null;
+  S.leave?.(); S.leave = null; S.viewState = null; S.onRead = null;
   if (!history.state?.key) history.replaceState({ ...(history.state || {}), key: Date.now().toString(36) + Math.random().toString(36).slice(2, 7) }, "");
   S.curKey = history.state.key;
   const snap = snapGet(S.curKey);
@@ -364,9 +364,11 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 /* ---------- peek drawer: a concept in a panel over the current page ----------
    Links with data-peek="<conceptId>" open it (they keep their href, so Ctrl/Shift/middle-click still open a tab).
    Links inside the drawer add a step to its own history (← walks back). It never changes the URL. */
-const PK = { stack: [], prevFocus: null };
+const PK = { stack: [], prevFocus: null, ctx: null, path: null };
 const peekOpen = () => !!$("#peek") && !$("#peek").hidden;
-function openPeek(id, push) {
+/* opts.ctx.reroot(id): opened from the map → extra "Show its prerequisites" button.
+   opts.path: concept ids to step through (learning path): "Step i / n" with Previous / Next. */
+function openPeek(id, push, opts) {
   if (!S.byId[id]) return;
   let d = $("#peek");
   if (!d) {
@@ -376,7 +378,7 @@ function openPeek(id, push) {
     $(".peek-dim", d).onclick = closePeek;
   }
   if (d.hidden) PK.prevFocus = document.activeElement;
-  if (!push || d.hidden) PK.stack = [];
+  if (!push || d.hidden) { PK.stack = []; PK.ctx = opts?.ctx || null; PK.path = opts?.path ? { ids: opts.path, i: 0 } : null; }
   if (PK.stack[PK.stack.length - 1] !== id) PK.stack.push(id);
   d.hidden = false;
   renderPeek();
@@ -385,7 +387,7 @@ function openPeek(id, push) {
 function closePeek() {
   const d = $("#peek");
   if (!d || d.hidden) return;
-  d.hidden = true; PK.stack = []; $(".peek-body", d).innerHTML = "";
+  d.hidden = true; PK.stack = []; PK.ctx = PK.path = null; $(".peek-body", d).innerHTML = "";
   const f = PK.prevFocus; PK.prevFocus = null;
   if (f && document.contains(f)) f.focus?.({ preventScroll: true });
 }
@@ -398,13 +400,26 @@ function renderPeek(keepScroll) {
         <div class="terms"><b>${mdi(c.term)}</b>${c.term_tr ? `<span class="en-term">${mdi(c.term_tr)}</span>` : ""}</div></div>
       <button class="btn icon" id="pkx" title="Close (Esc)" aria-label="Close">✕</button></div>
     <div class="row"><a class="btn" id="pkfull" href="#/${S.setId}/learn/${id}">Open full page</a>
-      <button class="btn${read ? "" : " primary"}" id="pkmark">${read ? "✓ Understood (undo)" : "Mark as understood"}</button></div>`;
+      <button class="btn${read ? "" : " primary"}" id="pkmark">${read ? "✓ Understood (undo)" : "Mark as understood"}</button>
+      ${PK.ctx?.reroot ? `<button class="btn" id="pkroot">Show its prerequisites</button>` : ""}</div>
+    ${PK.path ? `<div class="row peek-path"><button class="btn" id="pkprev"${PK.path.i ? "" : " disabled"}>← Previous</button>
+      <span class="small"><b>Step ${PK.path.i + 1} / ${PK.path.ids.length}</b> · learning path</span>
+      <button class="btn${PK.path.i < PK.path.ids.length - 1 ? " primary" : ""}" id="pknext"${PK.path.i < PK.path.ids.length - 1 ? "" : " disabled"}>Next →</button></div>` : ""}`;
   $(".peek-body", d).innerHTML = `<div class="concept">${conceptHTML(S.byId[id], { head: false })}</div>`;
   if (!keepScroll) panel.scrollTop = 0;
   $("#pkx").onclick = closePeek;
   if ($("#pkback")) $("#pkback").onclick = () => { PK.stack.pop(); renderPeek(); };
   $("#pkfull").onclick = e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey) closePeek(); };
-  $("#pkmark").onclick = () => { setRead(id, !isRead(id)); refreshRead(id); renderPeek(true); };
+  const step = i => { PK.path.i = i; PK.stack = [PK.path.ids[i]]; renderPeek(); };
+  if (PK.path) { $("#pkprev").onclick = () => step(PK.path.i - 1); $("#pknext").onclick = () => step(PK.path.i + 1); }
+  if ($("#pkroot")) $("#pkroot").onclick = () => { const f = PK.ctx.reroot; closePeek(); f(id); };
+  $("#pkmark").onclick = () => {
+    const v = !isRead(id);
+    setRead(id, v); refreshRead(id);
+    // learning path: understanding the current step moves on to the next one
+    if (v && PK.path && id === PK.path.ids[PK.path.i] && PK.path.i < PK.path.ids.length - 1) step(PK.path.i + 1);
+    else renderPeek(true);
+  };
 }
 document.addEventListener("click", e => {
   const a = e.target.closest?.("a[data-peek]");
@@ -427,6 +442,7 @@ function refreshRead(id) {
   $$(`#mw .node[data-id="${id}"]`).forEach(g => g.classList.toggle("read", v));
   const m = $("#mark");
   if (m && m.dataset.id === id) { m.textContent = v ? "✓ Understood (undo)" : "Mark as understood"; m.classList.toggle("primary", !v); }
+  S.onRead?.(id);
 }
 initHelp();
 function syncLang() {
@@ -1101,74 +1117,191 @@ function viewGlossary(arg, rest, snap) {
   S.viewState = () => ({ q: $("#gq").value });
 }
 
+/* ---------- graphs: layered left-to-right layout + SVG drawing (main map and prerequisite graph) ---------- */
+const GW = 190, GH = 34, GX = 70, GY = 14, GPAD = 20;
+/* nodes: concepts; edges: [from, to] = "to builds on from". Column = longest path from a node without prerequisites.
+   opts.order: sort each column by the mean height of its prerequisites (fewer crossings) and centre the columns;
+   otherwise the columns are top-aligned in node order (main map). */
+function layoutGraph(nodes, edges, { order = false } = {}) {
+  const ids = new Set(nodes.map(c => c.id)), preds = {};
+  edges.forEach(([a, b]) => { if (ids.has(a) && ids.has(b)) (preds[b] || (preds[b] = [])).push(a); });
+  const level = {};
+  const lv = (id, stack = new Set()) => {
+    if (level[id] != null) return level[id];
+    if (stack.has(id)) return 0; stack.add(id);
+    const ps = preds[id] || [];
+    level[id] = ps.length ? 1 + Math.max(...ps.map(p => lv(p, stack))) : 0;
+    return level[id];
+  };
+  nodes.forEach(c => lv(c.id));
+  const nCols = nodes.length ? Math.max(...nodes.map(c => level[c.id])) + 1 : 0;
+  const cols = Array.from({ length: nCols }, () => []);
+  nodes.forEach(c => cols[level[c.id]].push(c));
+  const maxRows = Math.max(0, ...cols.map(c => c.length));
+  const pos = {};
+  cols.forEach((col, l) => {
+    if (order && l) {
+      const bary = c => { const ps = (preds[c.id] || []).filter(p => pos[p]); return ps.length ? ps.reduce((s, p) => s + pos[p].y, 0) / ps.length : Infinity; };
+      const b = Object.fromEntries(col.map(c => [c.id, bary(c)]));
+      col.sort((x, y) => (b[x.id] - b[y.id]) || (x._i - y._i));
+    }
+    const off = order ? (maxRows - col.length) * (GH + GY) / 2 : 0;
+    col.forEach((c, r) => pos[c.id] = { x: GPAD + l * (GW + GX), y: GPAD + off + r * (GH + GY) });
+  });
+  return {
+    nodes, pos, edges: edges.filter(([a, b]) => pos[a] && pos[b]),
+    width: Math.max(0, GPAD * 2 + nCols * (GW + GX) - GX), height: Math.max(0, GPAD * 2 + maxRows * (GH + GY) - GY),
+  };
+}
+/* opts: mid (arrow-marker id, unique per SVG on the page), cls(c) (extra node classes), badge(c) → {text, title} or null,
+   dashed (Set of "from>to"), onClick(id). Hover highlights a node's edges. */
+function renderGraph(host, L, { mid, cls = () => "", badge = () => null, dashed = new Set(), onClick } = {}) {
+  const trunc = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
+  host.innerHTML = `<svg width="${L.width}" height="${L.height}" viewBox="0 0 ${L.width} ${L.height}">
+    <defs><marker id="${mid}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" opacity=".5"/></marker></defs>
+    ${L.edges.map(([a, b]) => { const p = L.pos[a], q = L.pos[b]; const x1 = p.x + GW, y1 = p.y + GH / 2, x2 = q.x, y2 = q.y + GH / 2, mx = (x1 + x2) / 2;
+      return `<path class="edge${dashed.has(a + ">" + b) ? " bridge" : ""}" data-a="${esc(a)}" data-b="${esc(b)}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 2},${y2}" marker-end="url(#${mid})"/>`; }).join("")}
+    ${L.nodes.map(c => { const p = L.pos[c.id], bd = badge(c), ch = S.chapters[c.chapter];
+      return `<g class="node${isRead(c.id) ? " read" : ""}${cls(c)}" data-id="${esc(c.id)}" transform="translate(${p.x},${p.y})"><title>${esc(plain(T(c)))}${showTr() && c.term_tr ? " — " + esc(plain(c.term_tr)) : ""}${ch ? "\n" + esc(chT(ch)) : ""}\n${esc(plain(trf(c, "definition")))}</title><rect width="${GW}" height="${GH}" rx="8"/><text x="10" y="${GH / 2 + 4}">${esc(trunc(plain(T(c)), bd ? 23 : 26))}</text>${bd ? `<g class="badge"><title>${esc(bd.title)}</title><rect x="${GW - 27}" y="${GH / 2 - 9}" width="20" height="18" rx="5"/><text x="${GW - 17}" y="${GH / 2 + 4}" text-anchor="middle">${esc(bd.text)}</text></g>` : ""}</g>`; }).join("")}
+  </svg>`;
+  $$(".node", host).forEach(g => {
+    if (onClick) g.onclick = () => onClick(g.dataset.id);
+    g.onmouseenter = () => $$(".edge", host).forEach(e => e.classList.toggle("hl", e.dataset.a === g.dataset.id || e.dataset.b === g.dataset.id));
+    g.onmouseleave = () => $$(".edge", host).forEach(e => e.classList.remove("hl"));
+  });
+}
+// all transitive prerequisites (depends_on, any chapter) of a concept
+function prereqsOf(id) {
+  const out = new Set(), st = [id];
+  while (st.length) (S.byId[st.pop()]?.depends_on || []).forEach(d => { if (S.byId[d] && !out.has(d) && d !== id) { out.add(d); st.push(d); } });
+  return out;
+}
+// learning order of a set of concepts: topological (prerequisites first), ties broken by set order
+function learningOrder(ids) {
+  const left = new Set(ids), out = [];
+  while (left.size) {
+    const ready = [...left].filter(id => !(S.byId[id].depends_on || []).some(d => left.has(d) && d !== id));
+    const pick = (ready.length ? ready : [...left]).reduce((a, b) => S.byId[a]._i <= S.byId[b]._i ? a : b);   // a cycle: take the earliest
+    out.push(pick); left.delete(pick);
+  }
+  return out;
+}
+
 /* ---------- concept map (layered by dependencies) ----------
-   URL: #/<set>/map/<chapterId|all>/<conceptId?>. Picking a chapter only replaces the URL (no new history entry);
-   without a chapter in the URL the last one picked (settings.mapChapter) is used, else the first chapter. */
+   URL: #/<set>/map/<chapterId|all>/<conceptId?>. Picking a chapter or a concept only replaces the URL (no new history
+   entry); without a chapter in the URL the last one picked (settings.mapChapter) is used, else the first chapter.
+   A selected concept opens the prerequisite graph below the map. */
 function viewMap(arg, rest, snap) {
   const set = S.set;
   const toCh = v => v === "all" ? "" : S.chapters[v] ? v : null;
-  let chId = toCh(arg);
-  if (chId == null) {
-    chId = toCh(settings().mapChapter) ?? (set.chapters[0]?.id || "");
-    replaceHash(`#/${S.setId}/map/${chId || "all"}`);
-  }
+  let chId = toCh(arg), sel = S.byId[rest[0]] ? rest[0] : null;
+  const url = () => `#/${S.setId}/map/${chId || "all"}${sel ? "/" + encodeURIComponent(sel) : ""}`;
+  if (chId == null) chId = toCh(settings().mapChapter) ?? (set.chapters[0]?.id || "");
+  if (location.hash !== url()) replaceHash(url());
+  const chNo = Object.fromEntries(set.chapters.map((c, i) => [c.id, i + 1]));
   main.innerHTML = `<div class="row viewhead" style="margin-bottom:4px"><h2 style="margin:0">Concept map</h2><span class="spacer"></span>
     <select id="mch" class="chip" style="padding:6px 10px"><option value="">All chapters</option>${(() => {
       const opt = c => `<option value="${c.id}">${esc(chT(c))}</option>`;
       const secs = sectionsOf(set);
       return secs.length ? secs.map(s => `<optgroup label="${esc(s.title)}">${s.chapters.map(opt).join("")}</optgroup>`).join("") : set.chapters.map(opt).join("");
     })()}</select></div>
-    <div class="legend"><span>Arrows point from a concept to what builds on it.</span><span>🟩 understood</span><span>dashed = from another chapter</span><span>Hover to highlight, click to open.</span></div>
-    <div class="mapwrap" id="mw"></div>`;
-  const draw = chId => {
+    <div class="legend"><span>Arrows point from a concept to what builds on it.</span><span>🟩 understood</span><span>dashed = from another chapter</span><span>Hover to highlight, click to see its prerequisites.</span></div>
+    <div class="mapwrap" id="mw"></div>
+    <div id="pre"></div>`;
+  const draw = () => {
     let nodes = set.concepts.filter(c => !chId || c.chapter === chId);
-    const inSet = new Set(nodes.map(c => c.id));
-    const ghosts = new Set();
+    const inSet = new Set(nodes.map(c => c.id)), ghosts = new Set();
     if (chId) nodes.forEach(c => (c.depends_on || []).forEach(d => { if (!inSet.has(d) && S.byId[d]) ghosts.add(d); }));
     nodes = [...[...ghosts].map(id => S.byId[id]), ...nodes];
-    const ids = new Set(nodes.map(c => c.id));
-    const level = {};
-    const lv = (c, stack = new Set()) => {
-      if (level[c.id] != null) return level[c.id];
-      if (stack.has(c.id)) return 0; stack.add(c.id);
-      const ds = (c.depends_on || []).filter(d => ids.has(d) && !(ghosts.has(c.id)));
-      level[c.id] = ds.length ? 1 + Math.max(...ds.map(d => lv(S.byId[d], stack))) : 0;
-      return level[c.id];
-    };
-    nodes.forEach(c => lv(c));
-    const cols = {};
-    nodes.forEach(c => (cols[level[c.id]] || (cols[level[c.id]] = [])).push(c));
-    const W = 190, H = 34, GX = 70, GY = 14, PAD = 20;
-    const pos = {};
-    let maxRows = 0;
-    Object.keys(cols).forEach(l => { cols[l].forEach((c, r) => pos[c.id] = { x: PAD + l * (W + GX), y: PAD + r * (H + GY) }); maxRows = Math.max(maxRows, cols[l].length); });
-    const width = PAD * 2 + Object.keys(cols).length * (W + GX) - GX, height = PAD * 2 + maxRows * (H + GY) - GY;
     const edges = [];
-    nodes.forEach(c => (c.depends_on || []).forEach(d => { if (pos[d] && pos[c.id] && !ghosts.has(c.id)) edges.push([d, c.id]); }));
-    const trunc = s => s.length > 26 ? s.slice(0, 25) + "…" : s;
-    $("#mw").innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" opacity=".5"/></marker></defs>
-      ${edges.map(([a, b]) => { const p = pos[a], q = pos[b]; const x1 = p.x + W, y1 = p.y + H / 2, x2 = q.x, y2 = q.y + H / 2, mx = (x1 + x2) / 2;
-        return `<path class="edge" data-a="${a}" data-b="${b}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 2},${y2}" marker-end="url(#ah)"/>`; }).join("")}
-      ${nodes.map(c => { const p = pos[c.id]; return `<g class="node${isRead(c.id) ? " read" : ""}${ghosts.has(c.id) ? " ghost" : ""}" data-id="${c.id}" transform="translate(${p.x},${p.y})"><title>${esc(plain(T(c)))}${showTr() && c.term_tr ? " — " + esc(plain(c.term_tr)) : ""}\n${esc(plain(trf(c, "definition")))}</title><rect width="${W}" height="${H}" rx="8"/><text x="10" y="${H / 2 + 4}">${esc(trunc(plain(T(c))))}</text></g>`; }).join("")}
-    </svg>`;
+    nodes.forEach(c => { if (!ghosts.has(c.id)) (c.depends_on || []).forEach(d => edges.push([d, c.id])); });
+    renderGraph($("#mw"), layoutGraph(nodes, edges), { mid: "ah-map", cls: c => ghosts.has(c.id) ? " ghost" : "", onClick: id => select(id) });
+    markMain();
+  };
+  // the selected node, and its prerequisites from the current chapter
+  const markMain = () => {
+    const pre = sel ? prereqsOf(sel) : new Set();
     $$("#mw .node").forEach(g => {
-      g.onclick = () => location.hash = `#/${S.setId}/learn/${g.dataset.id}`;
-      g.onmouseenter = () => $$("#mw .edge").forEach(e => e.classList.toggle("hl", e.dataset.a === g.dataset.id || e.dataset.b === g.dataset.id));
-      g.onmouseleave = () => $$("#mw .edge").forEach(e => e.classList.remove("hl"));
+      const id = g.dataset.id;
+      g.classList.toggle("sel", id === sel);
+      g.classList.toggle("chain", pre.has(id) && (!chId || S.byId[id].chapter === chId));
     });
   };
-  $("#mch").onchange = e => {
-    const v = e.target.value;
-    (P().settings || (P().settings = {})).mapChapter = v || "all"; saveProgress();
-    replaceHash(`#/${S.setId}/map/${v || "all"}`);
-    draw(v);
+  const select = (id, scroll = true) => {
+    sel = id; replaceHash(url()); markMain(); drawPre();
+    if (scroll && id) $("#pre").scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
-  draw(chId);
+  const drawPre = () => {
+    const host = $("#pre");
+    if (!sel) { host.innerHTML = `<p class="small muted maphint">Click a concept to see everything it builds on.</p>`; return; }
+    const x = S.byId[sel], pre = prereqsOf(sel);
+    const all = [...pre].map(id => S.byId[id]), notRead = all.filter(c => !isRead(c.id)).length;
+    const hide = !!settings().mapHideRead;
+    const shown = [...all.filter(c => !hide || !isRead(c.id)), x].sort((a, b) => a._i - b._i);
+    const vis = new Set(shown.map(c => c.id));
+    // edges between shown nodes; a path through hidden (understood) nodes becomes one dashed bridge edge
+    const edges = [], dashed = new Set(), seen = new Set();
+    const add = (a, b, bridge) => { const k = a + ">" + b; if (seen.has(k)) return; seen.add(k); edges.push([a, b]); if (bridge) dashed.add(k); };
+    shown.forEach(c => {
+      const direct = (c.depends_on || []).filter(d => S.byId[d] && d !== c.id);
+      direct.filter(d => vis.has(d)).forEach(d => add(d, c.id, false));
+      const st = direct.filter(d => !vis.has(d)), done = new Set(st);
+      while (st.length) (S.byId[st.pop()].depends_on || []).forEach(e => {
+        if (!S.byId[e] || done.has(e) || e === c.id) return;
+        done.add(e);
+        if (vis.has(e)) add(e, c.id, true); else st.push(e);
+      });
+    });
+    const n = all.length, pl = n === 1 ? "prerequisite" : "prerequisites";
+    host.innerHTML = `<div class="panel prepanel">
+      <div class="row prehead"><div class="pretitle"><h3>To understand ${mdi(T(x))} you need</h3>
+        <div class="small muted">${n ? `${mdi(T(x))} · ${n} ${pl} · ${notRead ? `${notRead} not understood yet` : "all understood"}` : ""}</div></div>
+        <span class="spacer"></span>
+        ${n ? `<label class="chip" title="Hide concepts you marked as understood; dashed arrows bridge the gaps"><input type="checkbox" id="phide"${hide ? " checked" : ""}> hide understood</label>` : ""}
+        <button class="btn" id="popen">Open concept</button>
+        ${n ? `<button class="btn primary" id="ppath" title="Step through the prerequisites you haven't understood yet, in learning order, ending with this concept">Learning path</button>` : ""}
+        <button class="btn icon" id="pclose" title="Clear the selection" aria-label="Clear the selection">✕</button></div>
+      ${n ? `<div class="mapwrap prewrap" id="pw"></div>` : `<p class="muted" style="margin:10px 0 0">No prerequisites — a good place to start.</p>`}
+    </div>`;
+    const ctx = { reroot: id => select(id) };
+    if (n) {
+      renderGraph($("#pw"), layoutGraph(shown, edges, { order: true }), {
+        mid: "ah-pre", dashed,
+        cls: c => c.id === sel ? " root" : "",
+        badge: c => S.chapters[c.chapter] ? { text: String(chNo[c.chapter]), title: `Chapter ${chNo[c.chapter]}: ${chT(S.chapters[c.chapter])}` } : null,
+        onClick: id => openPeek(id, false, { ctx }),
+      });
+      $("#phide").onchange = e => { (P().settings || (P().settings = {})).mapHideRead = e.target.checked; saveProgress(); drawPre(); };
+      $("#ppath").onclick = () => { const path = [...learningOrder([...pre].filter(id => !isRead(id))), sel]; openPeek(path[0], false, { ctx, path }); };
+    }
+    $("#popen").onclick = () => openPeek(sel, false, { ctx });
+    $("#pclose").onclick = () => select(null, false);
+  };
+  // "Mark as understood" in the drawer: recolour the main map and redraw the prerequisite graph where it was
+  S.onRead = () => {
+    const pw = $("#pw"), x = pw?.scrollLeft, y = pw?.scrollTop;
+    drawPre();
+    if (pw && $("#pw")) { $("#pw").scrollLeft = x; $("#pw").scrollTop = y; }
+  };
+  $("#mch").onchange = e => {
+    chId = e.target.value;
+    (P().settings || (P().settings = {})).mapChapter = chId || "all"; saveProgress();
+    replaceHash(url());
+    draw();
+  };
+  draw();
+  drawPre();
   $("#mch").value = chId;
   const mw = $("#mw");
-  if (snap?.view) { mw.scrollLeft = snap.view.x || 0; mw.scrollTop = snap.view.y || 0; }
-  S.viewState = () => ({ x: mw.scrollLeft, y: mw.scrollTop });
+  if (snap?.view) {
+    mw.scrollLeft = snap.view.x || 0; mw.scrollTop = snap.view.y || 0;
+    if ($("#pw")) { $("#pw").scrollLeft = snap.view.px || 0; $("#pw").scrollTop = snap.view.py || 0; }
+  } else {
+    if ($("#pw")) $("#pw").scrollLeft = $("#pw").scrollWidth;   // the concept itself is right-most
+    const g = sel && $(`#mw .node[data-id="${CSS.escape(sel)}"]`);
+    if (g) { const r = g.getBBox(), m = g.transform.baseVal.consolidate()?.matrix; if (m) { mw.scrollLeft = m.e + r.width / 2 - mw.clientWidth / 2; mw.scrollTop = m.f + r.height / 2 - mw.clientHeight / 2; } }
+  }
+  S.viewState = () => ({ x: mw.scrollLeft, y: mw.scrollTop, px: $("#pw")?.scrollLeft || 0, py: $("#pw")?.scrollTop || 0 });
 }
 
 const syncHdr = () => document.documentElement.style.setProperty("--hdr", $("header.top").offsetHeight + "px");

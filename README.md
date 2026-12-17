@@ -18,7 +18,7 @@ Stop it with Ctrl+C in the console window.
 | Tab | What it does |
 |---|---|
 | Learn | Concepts in dependency order: definition, explanation, slide figures, "remember for the test", "don't confuse with", exam traps, unclear-source notes, links to prerequisites. Mark as understood; test yourself under each concept. |
-| Map | Concept graph per chapter (arrows = "builds on"). Click a node to open it. |
+| Map | Concept graph per chapter (arrows = "builds on"). Click a node to see everything it builds on (all chapters), open it, or step through a learning path. |
 | Quiz | Practice (instant feedback) or **Exam sprint** (timed, feedback at the end). Weakest questions first. Keys: 1–4 / A–D, Enter = next. |
 | Flashcards | Concepts ("explain in your own words") and questions, Leitner boxes (spaced repetition). Click a box to see its cards or study only that box. Space = flip, 1/2/3 = grade. |
 | Duel | Easily-confused concept pairs: which one does this statement describe? |

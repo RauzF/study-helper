@@ -195,6 +195,24 @@ table.gl th{background:var(--sunk)}
 .edge{fill:none;stroke:var(--muted);stroke-opacity:.45;stroke-width:1.3}
 .edge.hl{stroke:var(--accent);stroke-opacity:1;stroke-width:2.2}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:.85rem;color:var(--muted);margin:12px 0 16px}
+/* map: selected node, its prerequisite chain, the prerequisite graph below the map */
+.node.chain rect{stroke:var(--accent);stroke-opacity:.7}
+.node.chain:not(.read) rect{fill:var(--accent-soft)}
+.node.sel rect,.node.root rect{stroke:var(--accent);stroke-width:3;stroke-opacity:1}
+.node.root:not(.read) rect{fill:var(--accent-soft)}
+.prewrap .node.read:not(.root){opacity:.6}
+.node .badge rect{fill:var(--sunk);stroke:var(--line);stroke-width:1;cursor:help}
+.mapwrap svg .node .badge text{font-size:10.5px;font-weight:700;fill:var(--muted)}
+.edge.bridge{stroke-dasharray:5 4}
+.maphint{margin:12px 2px}
+.prepanel{margin-top:16px;padding:16px 18px;scroll-margin-top:12px}
+.prehead{align-items:center;gap:10px;margin-bottom:12px}
+.pretitle{min-width:0}
+.pretitle h3{margin:0 0 2px}
+.prehead .chip{cursor:pointer}
+.prewrap{max-height:min(62vh,640px);background:var(--bg)}
+.peek-path{align-items:center;justify-content:space-between;gap:10px;background:var(--accent-soft);border-radius:8px;padding:6px 8px}
+.btn:disabled:hover{border-color:var(--line)}
 
 li.sub{margin-left:20px;list-style:circle}
 .navrow.below{border-top:0;padding-top:0;margin-top:20px}
