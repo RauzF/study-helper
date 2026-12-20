@@ -3,8 +3,8 @@
 A small local study app: one app, many study sets. Pure Python standard library — nothing to install, works offline.
 
 Study sets are JSON files. You can write them by hand or have Claude generate them from your slides, PDFs or notes
-with the bundled **theory-study-sets** skill — see [HOW-TO-ASK.md](HOW-TO-ASK.md). Other AI agents (Codex, Cursor,
-Copilot, Gemini CLI …) find the project rules and set instructions through [AGENTS.md](AGENTS.md).
+with the bundled **theory-study-sets** skill — see [HOW-TO-ASK.md](HOW-TO-ASK.md). Using another AI (Codex, Cursor,
+ChatGPT, Gemini …)? See [Using another AI](HOW-TO-ASK.md#using-another-ai-instead-of-claude).
 
 **Scope:** the app is for understanding and remembering theory. Calculations appear as worked examples and
 questions that check a result; it is not a problem trainer that walks you through procedures step by step.

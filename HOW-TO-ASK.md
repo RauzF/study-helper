@@ -7,9 +7,18 @@
    the app and save sets into `sets/`.
 3. **Words**: say **"Study Helper app"** and **"study set"**. Claude recognizes the project by those names.
 
-**Another agent** (Codex, Cursor, Copilot, Gemini CLI …): open it in the folder you cloned this repo into.
-It reads `AGENTS.md`, which sends it to the project rules in `CLAUDE.md` and to the set instructions inside
-`theory-study-sets.skill`. The templates below work the same way.
+## Using another AI instead of Claude
+`theory-study-sets.skill` is an ordinary zip file (rename it to `.zip` if your system won't open it). Inside,
+`theory-study-sets/SKILL.md` is the instruction for making a study set, and `references/set-format.md` is the format.
+
+- **Coding agent** (Codex, Cursor, Copilot, Gemini CLI …): open it in the folder you cloned this repo into.
+  It reads `AGENTS.md`, which tells it to unzip the skill and follow it. The templates below work the same way.
+- **Chat AI without file access** (ChatGPT, Gemini … in the browser): unzip the skill and attach `SKILL.md`,
+  `references/set-format.md` and `references/example-math-set.json` together with your sources. Ask:
+  *"Follow SKILL.md to make a study set; give me the finished set.json."* Save the answer as
+  `sets/<set-id>/set.json` and check it with `python tools/validate_set.py sets/<set-id>/set.json`;
+  paste any errors back to the AI to fix. Steps in `SKILL.md` that need a shell (scripts, cropping slide
+  figures) are skipped, so such a set has no figures.
 
 ## Pattern
 **Which app/folder** + **what to add or make** + **university or self-study** + **attach the sources**.
