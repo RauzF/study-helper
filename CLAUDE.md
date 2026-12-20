@@ -1,6 +1,8 @@
 # Study Helper — notes for Claude Code
 
 Local study app for university / self-study exam prep: one app, many study sets. Developed on Windows.
+Scope: understanding and remembering theory; calculations appear as worked examples and result-checking questions,
+not as a problem trainer (no step-by-step procedure exercises unless the user asks).
 User-facing docs: `README.md` (run, modes overview, files), `USER-GUIDE.md` (every feature, view by view) and
 `HOW-TO-ASK.md` (request templates). Don't duplicate them here; which change updates which doc: see below.
 `DESIGN.md` (local, gitignored): agreed designs; a section marked **Done** is history, not work to do.

@@ -41,7 +41,7 @@ The theory, one concept per page.
 
 **A concept page**
 - chapter, the term (and its translation), the **definition** in the blue box, then the explanation
-- **Formula** and **Steps**, if the concept has them; figures from the slides
+- **Formula** and **Steps**, if the concept has them; figures from the slides; tables (e.g. comparisons) where the set has them
 - coloured boxes: **Remember for the test** / *Key points* (green), **Example** (grey), **Don't confuse with** (purple,
   with the exact difference), **Exam trap** / *Common mistake* (red), **Source is unclear here** / *Note* (yellow)
 - **Builds on** (what to know first) and **Needed for** (what builds on this): click one to open it in the

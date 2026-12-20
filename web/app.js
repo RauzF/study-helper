@@ -38,7 +38,21 @@ function md(src) {
     let list = null, text = [];
     const flushText = () => { if (text.length) { out.push(`<p>${inline(text.join("<br>"))}</p>`); text = []; } };
     const flushList = () => { if (list) { out.push(`<${list.tag}>${list.items.join("")}</${list.tag}>`); list = null; } };
-    for (const l of lines) {
+    for (let li = 0; li < lines.length; li++) {
+      const l = lines[li];
+      // table: a "| a | b |" row followed by a "|---|:--:|" separator; rows run until a line not starting with "|"
+      if (/^\s*\|/.test(l) && li + 1 < lines.length && isTableSep(lines[li + 1])) {
+        flushText(); flushList();
+        const align = tableCells(lines[li + 1]).map(c => /^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : "");
+        const cell = (tag, c, i) => `<${tag}${align[i] ? ` style="text-align:${align[i]}"` : ""}>${inline(c)}</${tag}>`;
+        const head = tableCells(l);
+        let rows = "";
+        for (li += 2; li < lines.length && /^\s*\|/.test(lines[li]); li++)
+          rows += `<tr>${head.map((_, i) => cell("td", tableCells(lines[li])[i] || "", i)).join("")}</tr>`;
+        li--;
+        out.push(`<div class="mdt"><table><thead><tr>${head.map((c, i) => cell("th", c, i)).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`);
+        continue;
+      }
       const blk = l.trim().match(/^\u0000(\d+)\u0000$/);
       const ul = l.match(/^(\s*)[-•]\s+(.*)$/), ol = l.match(/^(\s*)\d+[.)]\s+(.*)$/);
       if (blk) { flushText(); flushList(); out.push(`<pre><code>${esc(blocks[+blk[1]])}</code></pre>`); continue; }
@@ -55,6 +69,11 @@ function md(src) {
   return out.join("").replace(/\u0000(\d+)\u0000/g, (_, i) => `<pre><code>${esc(blocks[+i])}</code></pre>`)
     .replace(/\u0001(\d+)\u0001/g, (_, i) => tex(...maths[+i]));
 }
+// markdown table helpers ("|" inside $math$ is safe: math is swapped out before this runs; "\|" = literal bar)
+function tableCells(l) {
+  return l.trim().replace(/^\|/, "").replace(/(^|[^\\])\|$/, "$1").split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
+}
+function isTableSep(l) { return /^\s*\|/.test(l) && tableCells(l).every(c => /^:?-{2,}:?$/.test(c)); }
 function tex(t, display) {
   if (window.katex) {
     try { return katex.renderToString(t, { displayMode: display, throwOnError: false, output: "html", strict: false }); } catch (e) {}
@@ -1348,6 +1367,10 @@ figcaption{font-size:.85rem;color:var(--muted);margin-top:6px;text-align:center}
 .up{text-align:right;font-size:.85rem;margin:6px 0 0}
 .up a{text-decoration:none}
 .tbl{overflow-x:auto}
+.mdt{overflow-x:auto;margin:8px 0}
+.mdt table{border-collapse:collapse;font-size:.92em}
+.mdt th,.mdt td{border:1px solid var(--line);padding:5px 10px;text-align:left;vertical-align:top}
+.mdt th{background:var(--sunk);font-weight:600}
 table{border-collapse:collapse;width:100%;font-size:.92rem}
 th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 th{background:var(--sunk)}

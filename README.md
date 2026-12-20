@@ -5,6 +5,9 @@ A small local study app: one app, many study sets. Pure Python standard library 
 Study sets are JSON files. You can write them by hand or have Claude generate them from your slides, PDFs or notes
 with the bundled **theory-study-sets** skill — see [HOW-TO-ASK.md](HOW-TO-ASK.md).
 
+**Scope:** the app is for understanding and remembering theory. Calculations appear as worked examples and
+questions that check a result; it is not a problem trainer that walks you through procedures step by step.
+
 > 📖 **[User guide: everything the app can do →](USER-GUIDE.md)**  
 > Learn, Map, Quiz, Flashcards, Duel, Glossary, Download theory, languages, progress, keyboard shortcuts.
 
