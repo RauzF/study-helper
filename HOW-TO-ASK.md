@@ -7,6 +7,10 @@
    the app and save sets into `sets/`.
 3. **Words**: say **"Study Helper app"** and **"study set"**. Claude recognizes the project by those names.
 
+**Another agent** (Codex, Cursor, Copilot, Gemini CLI …): open it in the folder you cloned this repo into.
+It reads `AGENTS.md`, which sends it to the project rules in `CLAUDE.md` and to the set instructions inside
+`theory-study-sets.skill`. The templates below work the same way.
+
 ## Pattern
 **Which app/folder** + **what to add or make** + **university or self-study** + **attach the sources**.
 

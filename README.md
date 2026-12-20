@@ -3,7 +3,8 @@
 A small local study app: one app, many study sets. Pure Python standard library — nothing to install, works offline.
 
 Study sets are JSON files. You can write them by hand or have Claude generate them from your slides, PDFs or notes
-with the bundled **theory-study-sets** skill — see [HOW-TO-ASK.md](HOW-TO-ASK.md).
+with the bundled **theory-study-sets** skill — see [HOW-TO-ASK.md](HOW-TO-ASK.md). Other AI agents (Codex, Cursor,
+Copilot, Gemini CLI …) find the project rules and set instructions through [AGENTS.md](AGENTS.md).
 
 **Scope:** the app is for understanding and remembering theory. Calculations appear as worked examples and
 questions that check a result; it is not a problem trainer that walks you through procedures step by step.
@@ -53,6 +54,8 @@ tools/migrate_lang_fields.py  renames old *_en translation fields to *_tr (one-t
 tools/pre_commit.py           checks the repo rules before each commit (for contributors, see below)
 .githooks/pre-commit          runs tools/pre_commit.py from git
 theory-study-sets.skill       Claude skill that generates study sets (a zip; save it as a skill in Claude)
+CLAUDE.md                     project rules for AI agents (Claude Code reads it automatically)
+AGENTS.md                     entry point for other AI agents: points them to CLAUDE.md and the skill
 ```
 
 To add a set: drop a new folder into `sets/` and reload the page. Only `sets/demo-math-en` is in this repository;

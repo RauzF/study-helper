@@ -5,6 +5,7 @@ Scope: understanding and remembering theory; calculations appear as worked examp
 not as a problem trainer (no step-by-step procedure exercises unless the user asks).
 User-facing docs: `README.md` (run, modes overview, files), `USER-GUIDE.md` (every feature, view by view) and
 `HOW-TO-ASK.md` (request templates). Don't duplicate them here; which change updates which doc: see below.
+`AGENTS.md` sends other agents (Codex, Cursor, …) to this file; keep it a short pointer, the rules live here.
 `DESIGN.md` (local, gitignored): agreed designs; a section marked **Done** is history, not work to do.
 
 ## Code vs data — what to read
