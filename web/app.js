@@ -209,14 +209,52 @@ function lev(a, b) {
   }
   return prev[n];
 }
-// short answer check: exact / contained as whole words / small typo
+// a number as typed: 0.25, 0,25, -3, 1/4, 25% → candidate values with their decimals (Infinity = exact)
+const NUM_RE = /[-−+]?\d+(?:[.,]\d+)?(?:\s*\/\s*\d+(?:[.,]\d+)?)?\s*%?/g;
+function parseNum(t) {
+  t = t.replace(/\s+/g, "").replace("−", "-");
+  const pct = t.endsWith("%"); if (pct) t = t.slice(0, -1);
+  const dec = s => (s.split(".")[1] || "").length;
+  let v, d, sig;
+  const [p, q] = t.replace(/,/g, ".").split("/");
+  if (q !== undefined) { v = +p / +q; d = Infinity; sig = Infinity; if (!isFinite(v)) return null; }
+  else { v = +p; d = dec(p); sig = p.replace(/[-+.]/g, "").replace(/^0+/, "").length; }
+  if (isNaN(v)) return null;
+  const c = [{ v, d, sig }];
+  if (pct) c.unshift({ v: v / 100, d: d + 2, sig });
+  return c;
+}
+// the number the user answered: the one after the last "=", else the only number in the answer
+function answerNum(input) {
+  const tail = input.includes("=") ? input.slice(input.lastIndexOf("=") + 1) : input;
+  const nums = tail.match(NUM_RE) || [];
+  return nums.length === 1 ? parseNum(nums[0]) : null;
+}
+// numeric answers compare by value: 0.2500 = 0.25 = 1/4 = 25%; sign matters, no typo tolerance.
+// Rounding counts both ways: the user may round the accepted value (0.13 for 0.125: ≥ 2 significant
+// digits and at least min(accepted decimals, 2) decimals), and may give more decimals than a rounded
+// accepted decimal (0.3333 for 0.33). Integer answers are exact.
+function numMatch(input, acc) {
+  const us = answerNum(input), as = parseNum(acc);
+  if (!us || !as) return false;
+  const near = (a, b, d) => Math.abs(a - b) <= (d === Infinity ? 1e-9 * Math.max(1, Math.abs(b)) : 0.5 * 10 ** -d + 1e-12);
+  return us.some(u => as.some(a => near(u.v, a.v, Infinity)
+    || (u.sig >= 2 && u.d >= Math.min(a.d, 2) && near(a.v, u.v, u.d))
+    || (a.d >= 1 && a.d !== Infinity && near(u.v, a.v, a.d))));
+}
+// an accepted answer counts as a number only with a "." decimal point ("0,0" may be a coordinate);
+// the user may type either 0.25 or 0,25
+const isNum = s => /^\s*[-−+]?\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?\s*%?\s*$/.test(s);
+// short answer check: numbers by value; text exact / contained as whole words / small typo
 function checkShort(input, accepted) {
   const x = norm(input); if (!x) return false;
   return accepted.some(a => {
+    if (isNum(String(a))) return numMatch(String(input), String(a));
     const y = norm(a); if (!y) return false;
     if (x === y) return true;
     if ((" " + x + " ").includes(" " + y + " ")) return true;
-    const tol = y.length <= 4 ? 0 : y.length <= 8 ? 1 : 2;
+    // no typo tolerance when the answer holds digits: O(n^2) must not pass for O(n^3)
+    const tol = /\d/.test(y) ? 0 : y.length <= 4 ? 0 : y.length <= 8 ? 1 : 2;
     return lev(x, y) <= tol;
   });
 }

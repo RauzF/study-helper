@@ -86,7 +86,9 @@ The concepts as a graph: arrows point from a concept to what builds on it.
 
 **Question types**: multiple choice, select all that apply, true / false, short answer (typed), put in order.
 Short answers are checked leniently: case, accents, punctuation and a small typo don't matter, and the answer may sit
-inside a longer sentence. Answers in either language count. If the checker is wrong, press **I was right**.
+inside a longer sentence. Answers in either language count. Numbers are compared by value: `0.25`, `0,25`, `0.2500`,
+`1/4` and `25%` are the same answer, a sensible rounding counts (`0.13` for 0.125), but the sign and every digit matter
+(no typo tolerance). In a sentence, the number after the last `=` is taken (`z = 2.1`). If the checker is wrong, press **I was right**.
 
 **Results**: score, time used, **Retry the N I missed**, and a review of each missed question.
 **↩ Last results** on the setup page shows them again. Every answer also moves the question's flashcard (see below).
