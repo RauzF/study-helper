@@ -11,6 +11,53 @@ from pathlib import Path
 
 ID = re.compile(r"^[a-z0-9][a-z0-9_\-]*$")
 TYPES = {"mcq", "multi", "tf", "short", "order"}
+COMMA_NUM = re.compile(r"^\s*[-−+]?\d+,\d+\s*%?\s*$")
+
+
+def table_cells(line):
+    """Cells of a markdown table row, as the app splits them ("\\|" = literal bar)."""
+    s = re.sub(r"(^|[^\\])\|$", r"\1", line.strip().lstrip("|")) if line.strip().startswith("|") else line.strip()
+    return re.split(r"(?<!\\)\|", s)
+
+
+def is_table_sep(line):
+    return line.strip().startswith("|") and all(re.fullmatch(r":?-{2,}:?", c.strip()) for c in table_cells(line))
+
+
+def table_problems(text):
+    """Markdown tables the app would render wrongly (math and code already removed from text)."""
+    probs, after_table = [], False
+    for para in re.split(r"\n\s*\n", text):
+        lines = [l for l in para.split("\n") if l.strip()]
+        i, first = 0, True
+        while i < len(lines):
+            l = lines[i]
+            if not l.strip().startswith("|"):
+                i, first, after_table = i + 1, False, False
+                continue
+            if i + 1 < len(lines) and is_table_sep(lines[i + 1]):
+                n = len(table_cells(l))
+                i += 2
+                while i < len(lines) and lines[i].strip().startswith("|"):
+                    k = len(table_cells(lines[i]))
+                    if k != n:
+                        probs.append(f"table row has {k} cells, the header has {n} "
+                                     f"({'the last ones are dropped' if k > n else 'the missing ones stay empty'}): {lines[i].strip()[:60]!r}")
+                    i += 1
+                first, after_table = False, True
+                continue
+            j = i
+            while j < len(lines) and lines[j].strip().startswith("|"):
+                j += 1
+            if first and after_table:
+                probs.append(f"blank line inside a table: the rows after it show as plain text: {l.strip()[:60]!r}")
+            elif is_table_sep(l):
+                probs.append("table separator row (|---|) without a header row right above it")
+            elif j - i >= 2:
+                probs.append(f"lines starting with '|' but no separator row (|---|---|) under the first one, "
+                             f"so they show as plain text: {l.strip()[:60]!r}")
+            i, first, after_table = j, False, False
+    return probs
 
 
 def validate(path):
@@ -213,6 +260,12 @@ def validate(path):
             err(f"{where}: short answer must be a list of accepted strings")
         if t == "order" and ans is not None:
             warn(f"{where}: order questions list options in the correct order; 'answer' is ignored")
+        # the app compares an accepted answer by value only if it is a number with a "." decimal point
+        if t == "short":
+            for a in (ans if isinstance(ans, list) else []) + (q.get("answer_tr") if isinstance(q.get("answer_tr"), list) else []):
+                if isinstance(a, str) and COMMA_NUM.match(a):
+                    warn(f"{where}: short answer {a!r} is checked as text, not as a number; write it with '.' "
+                         f"if it is a decimal (ignore this for a pair like a coordinate)")
 
     # translation fields (*_tr, in the explanation language) must line up with the originals
     for q in data["questions"]:
@@ -250,6 +303,9 @@ def validate(path):
             for m in re.finditer(r"\$([^$]*)\$", inline):
                 if "\n" in m.group(1) or eaten.search(m.group(0)):
                     err(f"{path}: inline math contains a newline — probably \\n... (e.g. \\nabla) with a single backslash in JSON")
+            if "|" in o:
+                for m in table_problems(re.sub(r"\$[^$\n]*\$", "", re.sub(r"\$\$[\s\S]*?\$\$", "", body))):
+                    warn(f"{path}: {m}")
     walk(data, "set")
 
     for cid, n in per_concept.items():
